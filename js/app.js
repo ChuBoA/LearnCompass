@@ -637,10 +637,10 @@ function filteredCourses() {
   const q = $('#q').value.trim().toLowerCase();
   const cat = $('#f-category').value;
   const status = $('#f-status').value;
-  // 「即將到期」只列出有到期日的課，無期限觀看的不顯示
+  // 「即將到期」只列出還沒到期、有到期日的課：無期限觀看、無回放、已過期的都不顯示
   const expirySort = $('#f-sort').value === 'expiry';
   const list = state.courses.filter(c =>
-    (!expirySort || c.accessUntil) &&
+    (!expirySort || (c.accessUntil && c.accessUntil >= today && !c.noReplay)) &&
     (!cat || c.category === cat) &&
     (!status || courseStatus(c, today) === status) &&
     (!q || [c.name, c.teacher, c.platform, c.note, c.category].join(' ').toLowerCase().includes(q)));
@@ -776,7 +776,7 @@ function renderCourses() {
   const today = taipeiToday();
   const list = filteredCourses();
   $('#result-count').textContent = state.courses.length
-    ? `${$('#f-sort').value === 'expiry' ? '有到期日的課程' : '共'} ${list.length} 門課・${money(sum(list, c => c.price))}` : '';
+    ? `${$('#f-sort').value === 'expiry' ? '即將到期的課程' : '共'} ${list.length} 門課・${money(sum(list, c => c.price))}` : '';
   const counts = noteCounts();
   $('#grid').innerHTML = list.length ? list.map(c => courseCard(c, today, counts.get(c.id) || 0)).join('') : emptyState();
 }
