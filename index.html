@@ -85,6 +85,7 @@
               <option value="inProgress">學習中</option>
               <option value="done">已完成</option>
               <option value="expired">已過期</option>
+              <option value="preorder">等待上架</option>
             </select>
             <select id="f-sort" aria-label="排序">
               <option value="purchaseDesc">最新購入</option>
@@ -133,7 +134,12 @@
         <label class="field">購入金額（NT$）<input name="price" type="number" min="0" step="1" inputmode="numeric"></label>
         <label class="field">購買日期<input name="purchaseDate" type="date"></label>
         <label class="field">觀看權限到期日<small>沒有期限請留空</small><input name="accessUntil" type="date"></label>
-        <label class="field full">學習能量 <output id="energy-out">0%</output><input name="energy" type="range" min="0" max="100" step="1"></label>
+        <label class="field">上架狀態
+          <select name="preorder"><option value="">✅ 已上架</option><option value="1">⏳ 募資中・未上架</option></select>
+        </label>
+        <label class="field" id="launch-field">預計上架日<small>選填・當天會推播提醒</small><input name="launchDate" type="date"></label>
+        <label class="field full check-field"><input type="checkbox" name="noReplay"><span>📍 實體課・無回放<small>當天上完就沒有影片；學習能量會自動等於出席率，不會被催「久未學習」</small></span></label>
+        <label class="field full">學習能量 <output id="energy-out">0%</output><small id="energy-hint" hidden></small><input name="energy" type="range" min="0" max="100" step="1"></label>
         <label class="field full">快速傳送門（課程網址）<input name="link" type="url" inputmode="url" placeholder="https://"></label>
         <label class="field full">上課地點<small>實體課的預設地點，每堂會自動沿用，也可以單獨改</small><input name="location" maxlength="200" placeholder="地址或地點名稱，例如：台北市信義區松仁路 100 號"></label>
         <div class="field full">

@@ -59,13 +59,37 @@ export function daysLeft(course, today) {
   return course.accessUntil ? dayDiff(today, course.accessUntil) : null;
 }
 
+// 無回放課：每一堂的日期都過了（今天的課還沒結束不算）
+export const noReplayEnded = (course, today) =>
+  !!course.noReplay && (course.sessions || []).length > 0 && course.sessions.every(s => s.at.slice(0, 10) < today);
+
+// 無回放課的出席統計
+export function attendanceOf(course) {
+  const list = course.sessions || [];
+  return {
+    total: list.length,
+    attended: list.filter(s => s.attended === true).length,
+    absent: list.filter(s => s.attended === false).length
+  };
+}
+
 export function courseStatus(course, today) {
+  // 募資中、還沒上架
+  if (course.preorder) return 'preorder';
+  // 無回放課：上完最後一堂就算結束（缺席也一樣，因為沒有回放可補）；沒有觀看期限
+  if (course.noReplay) {
+    if (noReplayEnded(course, today)) return 'done';
+    return course.energy ? 'inProgress' : 'notStarted';
+  }
   const left = daysLeft(course, today);
   if (left !== null && left < 0) return 'expired';
   if ((course.energy || 0) >= 100) return 'done';
   if (!course.energy) return 'notStarted';
   return 'inProgress';
 }
+
+// 還需要「自己找時間學」的課：募資中、無回放課都不算（不會被催「久未學習」）
+export const isSelfPaced = course => !course.preorder && !course.noReplay;
 
 export function upcomingSessions(course, today) {
   return (course.sessions || [])
@@ -74,7 +98,10 @@ export function upcomingSessions(course, today) {
 }
 
 export function idleDays(course, today) {
-  const last = (course.lastStudiedAt || '').slice(0, 10) || course.purchaseDate;
+  // 募資課上架後，從上架日開始算（不是購買日）
+  const start = course.launchDate && course.launchDate <= today && course.launchDate > (course.purchaseDate || '')
+    ? course.launchDate : course.purchaseDate;
+  const last = (course.lastStudiedAt || '').slice(0, 10) || start;
   return last ? dayDiff(last, today) : null;
 }
 
@@ -84,29 +111,55 @@ export function computeAlerts(courses, settings = DEFAULT_SETTINGS, now = new Da
   const expiring = [];
   const sessions = [];
   const stale = [];
+  const launches = [];   // 募資課：預計上架日 30 天內或已過
+  const attendance = []; // 無回放課：過去 14 天內還沒記錄出席的場次
   for (const c of courses) {
     const left = daysLeft(c, today);
     const unfinished = (c.energy || 0) < 100;
-    if (left !== null && left >= 0 && left <= 30 && unfinished) expiring.push({ course: c, daysLeft: left });
+    if (!c.noReplay && left !== null && left >= 0 && left <= 30 && unfinished) expiring.push({ course: c, daysLeft: left });
     for (const s of upcomingSessions(c, today)) {
       const until = dayDiff(today, s.at.slice(0, 10));
       if (until <= 14) sessions.push({ course: c, session: s, daysUntil: until });
     }
+    if (c.preorder && c.launchDate) {
+      const until = dayDiff(today, c.launchDate);
+      if (until <= 30) launches.push({ course: c, daysUntil: until });
+    }
+    if (c.noReplay) {
+      for (const s of c.sessions || []) {
+        const ago = dayDiff(s.at.slice(0, 10), today);
+        if (s.attended === null || s.attended === undefined) {
+          if (ago >= 1 && ago <= 14) attendance.push({ course: c, session: s, daysAgo: ago });
+        }
+      }
+    }
     const idle = idleDays(c, today);
-    if (unfinished && (left === null || left >= 0) && idle !== null && idle >= settings.staleDays) {
+    if (isSelfPaced(c) && unfinished && (left === null || left >= 0) && idle !== null && idle >= settings.staleDays) {
       stale.push({ course: c, idleDays: idle });
     }
   }
   expiring.sort((a, b) => a.daysLeft - b.daysLeft);
   sessions.sort((a, b) => a.session.at.localeCompare(b.session.at));
   stale.sort((a, b) => (b.course.price || 0) - (a.course.price || 0));
-  return { today, expiring, sessions, stale };
+  launches.sort((a, b) => a.daysUntil - b.daysUntil);
+  attendance.sort((a, b) => b.session.at.localeCompare(a.session.at));
+  return { today, expiring, sessions, stale, launches, attendance };
 }
 
 // 推播腳本用：只挑「今天該發」的通知，每天執行一次不會重複轟炸
 export function computePushMessages(courses, settings = DEFAULT_SETTINGS, now = new Date()) {
-  const { today, expiring, sessions, stale } = computeAlerts(courses, settings, now);
+  const { today, expiring, sessions, stale, launches } = computeAlerts(courses, settings, now);
   const messages = [];
+
+  // 募資課預計上架日當天
+  for (const { course, daysUntil } of launches) {
+    if (daysUntil !== 0) continue;
+    messages.push({
+      tag: `launch-${course.id}-${course.launchDate}`,
+      title: '🎁 募資課程預計今天上架',
+      body: `《${course.name}》預計今天上架，去看看吧！上架後記得在 APP 按「已上架」。`
+    });
+  }
 
   for (const { course, daysLeft: left } of expiring) {
     if (!settings.expiryNotifyDays.includes(left)) continue;

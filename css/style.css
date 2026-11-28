@@ -812,3 +812,23 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .map-preview small { overflow-wrap: anywhere; }
 .session-split { margin: 12px 0 0; }
 .session-split b { color: var(--ink); }
+
+/* 募資中、無回放課 */
+.badge.preorder { background: color-mix(in srgb, var(--honey) 22%, transparent); color: color-mix(in srgb, var(--honey) 40%, var(--ink)); }
+.badge.preorder.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.badge.noreplay { background: color-mix(in srgb, var(--sage) 16%, transparent); color: color-mix(in srgb, var(--sage) 45%, var(--ink)); }
+.seg.preorder, .dot.preorder { background: repeating-linear-gradient(135deg, var(--honey) 0 4px, color-mix(in srgb, var(--honey) 50%, transparent) 4px 8px); }
+.card.preorder { border-style: dashed; }
+.energy.locked { cursor: default; }
+.energy-bar { grid-column: 1 / -1; display: block; height: 8px; margin: 4px 0; border-radius: 99px; background: linear-gradient(90deg, var(--honey), var(--accent)) 0 0 / var(--p) 100% no-repeat, var(--surface-2); }
+.energy.locked small { grid-column: 1 / -1; margin-top: -4px; font-size: 12px; color: var(--muted); }
+.energy.locked output { color: var(--muted); }
+.card .energy.locked:not([style*="--p:0%"]) output { color: var(--sage); }
+#energy-hint { color: var(--muted); }
+.field input[type=range]:disabled { opacity: .55; cursor: not-allowed; }
+.check-field { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); cursor: pointer; }
+.field.check-field input[type=checkbox] { width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; padding: 0; flex: none; accent-color: var(--accent); }
+.check-field span { display: grid; gap: 4px; }
+.session-where .session-att { display: none; flex: none; width: auto; min-height: 44px; border-radius: 12px; }
+.sessions.with-att .session-att { display: block; }
+@media (max-width: 720px) { .sessions.with-att .session-where { flex-wrap: wrap; } .sessions.with-att .session-where input { flex-basis: 100%; order: 3; } }

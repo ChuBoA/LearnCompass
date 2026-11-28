@@ -3,7 +3,8 @@ import { csvToCourses, coursesToCsv, mergeImport, normalizeCourse, newId, sessio
 import {
   DEFAULT_SETTINGS, computeAlerts, courseStatus, daysLeft, upcomingSessions,
   formatSession, taipeiToday, idleDays, dayDiff,
-  TRAVEL_MODES, isOnsite, sessionPlace, mapsDirUrl, mapsSearchUrl
+  TRAVEL_MODES, isOnsite, sessionPlace, mapsDirUrl, mapsSearchUrl,
+  attendanceOf, noReplayEnded, isSelfPaced
 } from './reminders.js';
 import {
   AUTO_LOCK_CHOICES, lockSettings, needsUnlock, markUnlocked, markLocked, watchVisibility,
@@ -31,7 +32,7 @@ const CATEGORY_EMOJI = {
   生活技能: '🏠', 學術報告: '📊', 健康運動: '🏃', 親子教育: '👶', 聲音藝術: '🎤'
 };
 const DEFAULT_CATEGORIES = Object.keys(CATEGORY_EMOJI);
-const STATUS_LABEL = { notStarted: '未開始', inProgress: '學習中', done: '已完成', expired: '已過期' };
+const STATUS_LABEL = { notStarted: '未開始', inProgress: '學習中', done: '已完成', expired: '已過期', preorder: '等待上架' };
 
 const state = {
   store: null,
@@ -345,6 +346,8 @@ function bindEvents() {
       case 'new-note': openNote(null, { courseId: el.dataset.course ?? (state.noteCourse !== '__none' ? state.noteCourse : '') }); break;
       case 'open-note': openNote(id); break;
       case 'course-notes': state.noteCourse = id; $('#nq').value = ''; switchTab('notes'); break;
+      case 'mark-launched': markLaunched(id); break;
+      case 'attend': markAttendance(id, el.dataset.at, el.dataset.value === 'yes'); break;
       case 'note-tag': $('#nq').value = el.dataset.tag; renderNotes(); break;
       case 'drive-connect': syncDrive(true).then(renderSettingsIfOpen); break;
       case 'drive-disconnect':
@@ -398,12 +401,20 @@ function bindEvents() {
     const rows = $$('#sessions .session-row');
     const mode = rows.length ? rows[rows.length - 1].querySelector('.session-mode').value : (form.location.value.trim() ? 'onsite' : 'online');
     addSessionRow({ at: '', label: '', mode }, true);
+    syncCourseKind();
   });
-  $('#sessions').addEventListener('click', e => { if (e.target.closest('[data-remove]')) e.target.closest('.session-row').remove(); });
+  $('#sessions').addEventListener('click', e => {
+    if (!e.target.closest('[data-remove]')) return;
+    e.target.closest('.session-row').remove();
+    syncCourseKind();
+  });
   $('#sessions').addEventListener('change', e => {
     if (e.target.matches('.session-mode')) syncSessionRow(e.target.closest('.session-row'));
     if (e.target.matches('.session-place')) showMapPreview(e.target.value.trim() || form.location.value.trim());
   });
+  form.preorder.addEventListener('change', syncCourseKind);
+  form.noReplay.addEventListener('change', syncCourseKind);
+  $('#sessions').addEventListener('change', e => { if (e.target.matches('.session-att')) syncCourseKind(); });
   form.location.addEventListener('change', () => {
     $$('#sessions .session-place').forEach(i => { i.placeholder = placePlaceholder(); });
     showMapPreview(form.location.value.trim());
@@ -500,6 +511,7 @@ function render() {
   renderFilters();
   const alerts = computeAlerts(state.courses, state.settings);
   const urgent = alerts.expiring.filter(a => a.daysLeft <= 7).length + alerts.sessions.filter(a => a.daysUntil <= 1).length
+    + alerts.launches.filter(a => a.daysUntil <= 0).length + alerts.attendance.length
     + computeSubAlerts(state.subs, new Date(), 3).length + computeResumeAlerts(state.subs, new Date(), 3).length;
   $('#alert-count').hidden = !urgent;
   $('#alert-count').textContent = urgent;
@@ -532,7 +544,9 @@ function renderHero() {
   const list = state.courses;
   const total = sum(list, c => c.price);
   const learned = sum(list, c => c.price * c.energy / 100);
-  const avg = list.length ? Math.round(sum(list, c => c.energy) / list.length) : 0;
+  // 平均學習能量不算還沒上架的課
+  const learnable = list.filter(c => !c.preorder);
+  const avg = learnable.length ? Math.round(sum(learnable, c => c.energy) / learnable.length) : 0;
   const today = taipeiToday();
   const done = list.filter(c => courseStatus(c, today) === 'done').length;
   const alerts = computeAlerts(list, state.settings);
@@ -624,6 +638,37 @@ function expiryBadge(course, today) {
   return `<span class="badge ${cls}" title="到期日 ${fmtDate(course.accessUntil)}">${icon('clock')}${left === 0 ? '今天到期' : `剩餘 ${left} 天`}</span>`;
 }
 
+// 卡片右上角：募資中顯示上架資訊，無回放課顯示標籤，其他顯示觀看期限
+function courseBadge(course, today) {
+  if (course.preorder) {
+    if (!course.launchDate) return `<span class="badge preorder">⏳ 等待上架</span>`;
+    const d = dayDiff(today, course.launchDate);
+    if (d < 0) return `<span class="badge preorder warn">⏳ 上架日已過 ${-d} 天</span>`;
+    return `<span class="badge preorder" title="預計上架日 ${fmtDate(course.launchDate)}">⏳ ${d === 0 ? '預計今天上架' : `預計 ${fmtDate(course.launchDate)} 上架`}</span>`;
+  }
+  if (course.noReplay) return `<span class="badge noreplay">📍 無回放</span>`;
+  return expiryBadge(course, today);
+}
+
+// 學習能量：募資中鎖住、無回放課顯示出席，其他可以拉
+function energyBlock(c, today) {
+  if (c.preorder) {
+    return `<div class="energy locked" style="--p:0%"><span>學習能量</span><output>—</output><i class="energy-bar"></i><small>上架後才能開始累積</small></div>`;
+  }
+  if (c.noReplay) {
+    const a = attendanceOf(c);
+    const ended = noReplayEnded(c, today);
+    const text = !a.total ? '還沒有上課場次'
+      : ended ? (a.absent ? `已結訓・出席 ${a.attended}／${a.total} 堂，缺席 ${a.absent} 堂` : `已結訓・全勤 ${a.total} 堂 🎉`)
+      : `已上 ${a.attended}／${a.total} 堂`;
+    return `<div class="energy locked" style="--p:${c.energy}%"><span>出席率</span><output>${c.energy}%</output><i class="energy-bar"></i><small>${text}</small></div>`;
+  }
+  return `<label class="energy" style="--p:${c.energy}%">
+      <span>學習能量</span><output>${c.energy}%</output>
+      <input type="range" min="0" max="100" step="1" value="${c.energy}" aria-label="《${esc(c.name)}》學習能量">
+    </label>`;
+}
+
 function courseCard(c, today, noteCount = 0) {
   const next = upcomingSessions(c, today)[0];
   const status = courseStatus(c, today);
@@ -633,7 +678,7 @@ function courseCard(c, today, noteCount = 0) {
   <article class="card ${status}" data-id="${esc(c.id)}" style="--h:${h}">
     <div class="card-top">
       <span class="pill">${emojiOf(c.category)} ${esc(c.category || '未分類')}</span>
-      ${expiryBadge(c, today)}
+      ${courseBadge(c, today)}
     </div>
     <h3>${esc(c.name)}</h3>
     ${c.note ? `<p class="note" title="點一下展開">${linkify(c.note)}</p>` : ''}
@@ -646,10 +691,7 @@ function courseCard(c, today, noteCount = 0) {
       <strong>${money(c.price)}</strong>
       ${c.purchaseDate ? `<small>${fmtDate(c.purchaseDate)} 購入</small>` : ''}
     </div>
-    <label class="energy" style="--p:${c.energy}%">
-      <span>學習能量</span><output>${c.energy}%</output>
-      <input type="range" min="0" max="100" step="1" value="${c.energy}" aria-label="《${esc(c.name)}》學習能量">
-    </label>
+    ${energyBlock(c, today)}
     <div class="card-actions">
       ${link ? `<a class="btn dark" data-action="go" href="${esc(link)}" target="_blank" rel="noopener">前往課程${icon('arrow')}</a>`
              : `<span class="btn dark disabled">尚無連結</span>`}
@@ -1229,12 +1271,52 @@ function alertItem(c, sideHtml, extra = '', session = null) {
   </li>`;
 }
 
+// 募資課上架了：轉成一般課程，上架日沒填或在未來就記成今天
+async function markLaunched(id) {
+  const course = state.courses.find(c => c.id === id);
+  if (!course) return;
+  const today = taipeiToday();
+  const launchDate = course.launchDate && course.launchDate <= today ? course.launchDate : today;
+  await saveCourse({ ...course, preorder: false, launchDate, updatedAt: new Date().toISOString() });
+  toast(`《${course.name}》已上架，開始學習吧 🎉`);
+}
+
+// 無回放課：記錄某一堂有沒有出席（學習能量會自動更新）
+async function markAttendance(id, at, attended) {
+  const course = state.courses.find(c => c.id === id);
+  if (!course) return;
+  const now = new Date().toISOString();
+  const sessions = course.sessions.map(s => (s.at === at ? { ...s, attended } : s));
+  await saveCourse({ ...course, sessions, lastStudiedAt: attended ? now : course.lastStudiedAt, updatedAt: now });
+  toast(attended ? '已記錄出席 ✓' : '已記錄缺席');
+}
+
 function renderAlerts(alerts) {
-  const { sessions, expiring, stale } = alerts;
+  const { sessions, expiring, stale, launches, attendance } = alerts;
+  const launchDue = launches.filter(x => x.daysUntil <= 0);
+  const launchSoon = launches.filter(x => x.daysUntil > 0);
   const pushOn = (() => { try { return localStorage.getItem('lc.push') === 'on'; } catch { return false; } })();
   const dayText = d => (d === 0 ? '今天' : d === 1 ? '明天' : `${d} 天後`);
   $('#view-alerts').innerHTML = `
     ${pushOn ? '' : `<div class="callout">${icon('bell')}<div><strong>想在手機收到提醒嗎？</strong><p>到「設定」開啟推播通知，APP 沒打開也會提醒你。</p></div><button class="btn primary small" type="button" data-action="tab" data-tab="settings">前往設定</button></div>`}
+    ${attendance.length ? `<div class="panel pending-panel">
+      <h2>${icon('cal')}上完課了嗎？ <small>無回放課・記錄出席，學習能量會自動更新</small></h2>
+      <ul class="charge-pending">${attendance.map(({ course, session, daysAgo }) => `
+        <li>
+          <span class="cp-main"><strong>${esc(course.name)}</strong><small>${daysAgo === 1 ? '昨天' : `${daysAgo} 天前`}・${formatSession(session.at)}${session.label ? `・${esc(session.label)}` : ''}</small></span>
+          <button type="button" class="btn ghost small" data-action="attend" data-id="${esc(course.id)}" data-at="${esc(session.at)}" data-value="no">✗ 缺席</button>
+          <button type="button" class="btn primary small" data-action="attend" data-id="${esc(course.id)}" data-at="${esc(session.at)}" data-value="yes">✓ 有出席</button>
+        </li>`).join('')}</ul>
+    </div>` : ''}
+    ${launchDue.length ? `<div class="panel pending-panel">
+      <h2>🎁 募資課程該上架了 <small>上架了就按一下，之後才會開始提醒你學習</small></h2>
+      <ul class="charge-pending">${launchDue.map(({ course, daysUntil }) => `
+        <li>
+          <span class="cp-main"><strong>${esc(course.name)}</strong><small>${daysUntil === 0 ? '預計今天上架' : `預計 ${fmtDate(course.launchDate)} 上架，已過 ${-daysUntil} 天`}・${esc(course.platform || '—')}</small></span>
+          <button type="button" class="btn ghost small" data-action="edit" data-id="${esc(course.id)}">還沒／改日期</button>
+          <button type="button" class="btn primary small" data-action="mark-launched" data-id="${esc(course.id)}">✅ 已上架</button>
+        </li>`).join('')}</ul>
+    </div>` : ''}
     ${subAlertPanel()}
     <div class="panel">
       <h2>${icon('cal')}即將上課 <small>未來 14 天</small></h2>
@@ -1249,6 +1331,11 @@ function renderAlerts(alerts) {
         alertItem(course, `<span class="when ${left <= 7 ? 'danger' : 'warn'}">${left === 0 ? '今天' : `剩 ${left} 天`}</span><small>${fmtDate(course.accessUntil)}</small>`)).join('')}</ul>`
         : '<p class="muted-text">沒有快到期的課程 👍</p>'}
     </div>
+    ${launchSoon.length ? `<div class="panel">
+      <h2>⏳ 即將上架 <small>募資課程・30 天內</small></h2>
+      <ul class="alert-list">${launchSoon.map(({ course, daysUntil }) =>
+        alertItem(course, `<span class="when">${daysUntil} 天後</span><small>${fmtDate(course.launchDate)}</small>`)).join('')}</ul>
+    </div>` : ''}
     <div class="panel">
       <h2>${icon('bell')}好久沒學習 <small>超過 ${state.settings.staleDays} 天・依金額排序</small></h2>
       ${stale.length ? `<ul class="alert-list">${stale.slice(0, 30).map(({ course, idleDays: idle }) =>
@@ -1289,16 +1376,32 @@ function renderStats() {
   if (!list.length) { $('#view-stats').innerHTML = emptyState(); return; }
   const total = sum(list, c => c.price);
   const learned = sum(list, c => c.price * c.energy / 100);
-  const sleeping = total - learned;
+  // 沉睡中的資金：只算還能被喚醒的部分
+  //   一般課：還沒學到的比例；無回放課：還沒上的場次；募資中另外算「等待上架」；無回放課缺席的算「錯過的課」
+  const waitingList = list.filter(c => c.preorder);
+  const waiting = sum(waitingList, c => c.price);
+  let missed = 0;
+  let sleeping = 0;
+  for (const c of list) {
+    if (c.preorder) continue;
+    if (c.noReplay) {
+      const a = attendanceOf(c);
+      if (!a.total) { sleeping += c.price * (100 - c.energy) / 100; continue; }
+      missed += c.price * a.absent / a.total;
+      sleeping += c.price * c.sessions.filter(s => s.at.slice(0, 10) >= today).length / a.total;
+    } else {
+      sleeping += c.price * (100 - c.energy) / 100;
+    }
+  }
   const byStatus = groupBy(list, c => courseStatus(c, today));
-  const statusOrder = ['done', 'inProgress', 'notStarted', 'expired'];
+  const statusOrder = ['done', 'inProgress', 'notStarted', 'expired', 'preorder'];
   const statusOf = k => byStatus.find(g => g.key === k) || { count: 0, spend: 0 };
   const paid = list.filter(c => c.price > 0);
   const free = list.length - paid.length;
   const allSessions = list.flatMap(c => c.sessions || []);
   const onsiteCount = allSessions.filter(isOnsite).length;
   const upcomingOnsite = allSessions.filter(s => isOnsite(s) && s.at.slice(0, 10) >= today).length;
-  const wake = list.filter(c => courseStatus(c, today) !== 'expired' && c.energy < 100)
+  const wake = list.filter(c => isSelfPaced(c) && courseStatus(c, today) !== 'expired' && c.energy < 100)
     .map(c => ({ c, idle: c.price * (100 - c.energy) / 100 }))
     .sort((a, b) => b.idle - a.idle).slice(0, 10);
 
@@ -1306,7 +1409,7 @@ function renderStats() {
     <div class="stat-tiles">
       <div class="tile"><small>學習投資總額</small><strong>${money(total)}</strong><span>付費 ${paid.length} 門・免費 ${free} 門</span></div>
       <div class="tile"><small>已吸收的價值</small><strong class="ok">${money(learned)}</strong><span>金額 × 學習能量</span></div>
-      <div class="tile"><small>沉睡中的資金</small><strong class="warn">${money(sleeping)}</strong><span>還沒學到的部分</span></div>
+      <div class="tile"><small>沉睡中的資金</small><strong class="warn">${money(sleeping)}</strong><span>還沒學到的部分${waitingList.length ? `・⏳ 等待上架 ${waitingList.length} 門 ${money(waiting)}` : ''}${missed >= 1 ? `・錯過的課 ${money(missed)}` : ''}</span></div>
       <div class="tile"><small>每元學習效益</small><strong>${total ? Math.round(learned / total * 100) : 0}%</strong><span>已吸收 ÷ 總投資</span></div>
     </div>
 
@@ -1552,10 +1655,39 @@ function addSessionRow(session, focus = false) {
       </select>
       <input type="text" class="session-link" inputmode="url" value="${esc(session.link || '')}" placeholder="直播連結（選填）" aria-label="直播連結">
       <input type="text" class="session-place" maxlength="200" value="${esc(session.place || '')}" placeholder="${esc(placePlaceholder())}" aria-label="這堂的地點">
+      <select class="session-att" aria-label="出席">
+        <option value="" ${session.attended == null ? 'selected' : ''}>出席？</option>
+        <option value="yes" ${session.attended === true ? 'selected' : ''}>✓ 有出席</option>
+        <option value="no" ${session.attended === false ? 'selected' : ''}>✗ 缺席</option>
+      </select>
     </div>`;
   $('#sessions').append(row);
   syncSessionRow(row);
   if (focus) row.querySelector('input').focus();
+}
+
+// 募資中／無回放：調整編輯視窗（預計上架日、出席欄、學習能量鎖定）
+function syncCourseKind() {
+  const form = $('#editor-form');
+  const preorder = !!form.preorder.value;
+  const noReplay = form.noReplay.checked;
+  $('#launch-field').hidden = !preorder;
+  $('#sessions').classList.toggle('with-att', noReplay);
+  const hint = $('#energy-hint');
+  let locked = '';
+  if (preorder) {
+    locked = '募資中，上架後才能開始累積';
+    form.energy.value = 0;
+  } else if (noReplay) {
+    const atts = $$('#sessions .session-att');
+    const yes = atts.filter(s => s.value === 'yes').length;
+    form.energy.value = atts.length ? Math.round(yes / atts.length * 100) : 0;
+    locked = atts.length ? `自動等於出席率：已出席 ${yes}／${atts.length} 堂` : '新增上課場次並記錄出席後自動計算';
+  }
+  form.energy.disabled = !!locked;
+  hint.hidden = !locked;
+  hint.textContent = locked;
+  $('#energy-out').textContent = form.energy.value + '%';
 }
 
 // 直播顯示連結欄位，實體顯示地點欄位
@@ -1581,12 +1713,15 @@ function openEditor(id) {
   const form = $('#editor-form');
   form.reset();
   const c = course || { energy: 0, purchaseDate: taipeiToday(), sessions: [] };
-  for (const key of ['name', 'teacher', 'category', 'platform', 'price', 'purchaseDate', 'accessUntil', 'energy', 'link', 'location', 'note']) {
+  for (const key of ['name', 'teacher', 'category', 'platform', 'price', 'purchaseDate', 'accessUntil', 'energy', 'link', 'location', 'launchDate', 'note']) {
     form[key].value = c[key] ?? '';
   }
+  form.preorder.value = c.preorder ? '1' : '';
+  form.noReplay.checked = !!c.noReplay;
   $('#energy-out').textContent = (c.energy || 0) + '%';
   $('#sessions').innerHTML = '';
   (c.sessions || []).forEach(s => addSessionRow(s));
+  syncCourseKind();
   showMapPreview((c.location || '').trim());
   $('#editor-title').textContent = course ? '編輯課程' : '新增課程';
   $('#editor').showModal();
@@ -1603,13 +1738,21 @@ async function submitEditor(e) {
     const mode = val('.session-mode') === 'onsite' ? 'onsite' : 'online';
     // 實體課的地點跟課程地點一樣就不另外存，之後改課程地點會一起更新
     const place = mode === 'onsite' && val('.session-place') !== form.location.value.trim() ? val('.session-place') : '';
-    return { at: val('.session-at'), label: val('.session-label'), link: mode === 'online' ? sessionLink(val('.session-link')) : '', mode, place };
+    const att = val('.session-att');
+    return {
+      at: val('.session-at'), label: val('.session-label'), link: mode === 'online' ? sessionLink(val('.session-link')) : '', mode, place,
+      attended: att === 'yes' ? true : att === 'no' ? false : null
+    };
   }).filter(s => s.at).sort((a, b) => a.at.localeCompare(b.at));
+  const preorder = !!form.preorder.value;
   const course = {
     ...(old || { id: newId(), createdAt: now }),
     name: form.name.value, teacher: form.teacher.value, category: form.category.value,
     platform: form.platform.value, price: form.price.value, purchaseDate: form.purchaseDate.value,
     accessUntil: form.accessUntil.value, energy, link: form.link.value, location: form.location.value.trim(), note: form.note.value,
+    // 從募資中改成已上架：上架日沒填或在未來，就記成今天（「久未學習」從這天開始算）
+    preorder, launchDate: old?.preorder && !preorder && (!form.launchDate.value || form.launchDate.value > taipeiToday()) ? taipeiToday() : form.launchDate.value,
+    noReplay: form.noReplay.checked,
     sessions, updatedAt: now,
     lastStudiedAt: old && energy > old.energy ? now : old?.lastStudiedAt || null
   };

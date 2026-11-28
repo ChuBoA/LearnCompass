@@ -12,6 +12,9 @@ const COLUMNS = [
   ['energy', '學習能量'],
   ['link', '快速傳送門'],
   ['location', '上課地點'],
+  ['preorder', '上架狀態'],
+  ['launchDate', '預計上架日'],
+  ['noReplay', '無回放'],
   ['sessions', '上課場次'],
   ['lastStudiedAt', '最後學習日']
 ];
@@ -93,9 +96,14 @@ function normalizeSession(s) {
     label: s.label || '',
     link: sessionLink(s.link),
     mode: onsite ? 'onsite' : 'online',
-    place: onsite ? String(s.place || '').trim().slice(0, 200) : ''
+    place: onsite ? String(s.place || '').trim().slice(0, 200) : '',
+    // 出席紀錄（無回放課用）：true 有出席、false 缺席、null 還沒記錄
+    attended: s.attended === true || s.attended === false ? s.attended : null
   };
 }
+
+// 是／否欄位：「是」「募資中」「true」「1」「v」都算是
+const truthy = v => v === true || /^(是|募資中|未上架|true|1|v|y|yes|✓)$/i.test(String(v ?? '').trim());
 
 export function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -103,6 +111,13 @@ export function newId() {
 
 export function normalizeCourse(c) {
   const now = new Date().toISOString();
+  const sessions = (c.sessions || []).filter(s => s && s.at).map(normalizeSession);
+  const noReplay = truthy(c.noReplay);
+  const preorder = truthy(c.preorder);
+  // 無回放課：學習能量 = 出席率；募資中：還沒得學，固定 0
+  let energy = Math.min(100, Math.max(0, Math.round(Number(c.energy) || 0)));
+  if (noReplay && sessions.length) energy = Math.round(sessions.filter(s => s.attended === true).length / sessions.length * 100);
+  if (preorder) energy = 0;
   return {
     id: c.id || newId(),
     name: String(c.name || '').trim(),
@@ -113,10 +128,13 @@ export function normalizeCourse(c) {
     price: Math.max(0, Number(String(c.price ?? 0).replace(/[^\d.]/g, '')) || 0),
     purchaseDate: normalizeDate(c.purchaseDate),
     accessUntil: normalizeDate(c.accessUntil),
-    energy: Math.min(100, Math.max(0, Math.round(Number(c.energy) || 0))),
+    energy,
     link: String(c.link || '').trim(),
     location: String(c.location || '').trim().slice(0, 200),
-    sessions: (c.sessions || []).filter(s => s && s.at).map(normalizeSession),
+    preorder,
+    launchDate: normalizeDate(c.launchDate),
+    noReplay,
+    sessions,
     lastStudiedAt: c.lastStudiedAt || null,
     createdAt: c.createdAt || now,
     updatedAt: c.updatedAt || now
@@ -135,7 +153,7 @@ export function csvToCourses(text) {
     const sessions = index.sessions >= 0
       ? parseSessionsField(get('sessions'))
       : extractSessions(get('note'), purchaseDate);
-    return normalizeCourse({
+    const course = normalizeCourse({
       name: get('name').replace(/\s+/g, ' '),
       note: get('note'),
       teacher: get('teacher'),
@@ -147,9 +165,15 @@ export function csvToCourses(text) {
       energy: get('energy'),
       link: get('link'),
       location: get('location'),
+      preorder: get('preorder'),
+      launchDate: get('launchDate'),
+      noReplay: get('noReplay'),
       sessions,
       lastStudiedAt: get('lastStudiedAt') || null
     });
+    // CSV 沒有的欄位不放進結果，合併時才會保留原本的設定
+    for (const key of ['preorder', 'launchDate', 'noReplay']) if (index[key] < 0) delete course[key];
+    return course;
   }).filter(c => c.name);
 }
 
@@ -162,7 +186,9 @@ export function coursesToCsv(courses) {
   for (const c of courses) {
     lines.push(COLUMNS.map(([key]) => {
       if (key === 'sessions') return quote(formatSessionsField(c.sessions));
-      if (key === 'purchaseDate' || key === 'accessUntil') return quote((c[key] || '').replace(/-/g, '/'));
+      if (key === 'purchaseDate' || key === 'accessUntil' || key === 'launchDate') return quote((c[key] || '').replace(/-/g, '/'));
+      if (key === 'preorder') return c.preorder ? '募資中' : '';
+      if (key === 'noReplay') return c.noReplay ? '是' : '';
       if (key === 'lastStudiedAt') return quote((c.lastStudiedAt || '').slice(0, 10));
       return quote(c[key]);
     }).join(','));
@@ -181,15 +207,20 @@ export function mergeImport(existing, incoming) {
     updated++;
     const sessions = [...old.sessions];
     for (const s of c.sessions) if (!sessions.some(o => o.at === s.at)) sessions.push(s);
-    return {
+    // 既有場次（含出席紀錄）保留；無回放課的學習能量會依出席重新計算
+    return normalizeCourse({
       ...c,
       id: old.id,
       location: c.location || old.location || '',
+      // 舊版 CSV 沒有這些欄位時，保留原本的設定
+      preorder: 'preorder' in c ? c.preorder : old.preorder,
+      launchDate: 'launchDate' in c ? c.launchDate : old.launchDate,
+      noReplay: 'noReplay' in c ? c.noReplay : old.noReplay,
       sessions,
       lastStudiedAt: c.lastStudiedAt || old.lastStudiedAt,
       createdAt: old.createdAt,
       updatedAt: new Date().toISOString()
-    };
+    });
   });
   return { courses: result, added, updated };
 }
