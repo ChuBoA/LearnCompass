@@ -15,6 +15,9 @@ const COLUMNS = [
   ['preorder', '上架狀態'],
   ['launchDate', '預計上架日'],
   ['noReplay', '無回放'],
+  ['payType', '付費方式'],
+  ['passStart', '期限開始日'],
+  ['passLen', '期限長度'],
   ['sessions', '上課場次'],
   ['lastStudiedAt', '最後學習日']
 ];
@@ -102,6 +105,34 @@ function normalizeSession(s) {
   };
 }
 
+// 付費方式：once 單次購買、pass 買斷期限方案、sub 訂閱制（連到「訂閱」分頁的一筆訂閱）
+export const PAY_TYPES = { once: '單次購買', pass: '期限方案', sub: '訂閱制' };
+export const PASS_UNITS = { day: '天', month: '個月', year: '年' };
+
+function cleanPayType(v) {
+  const s = String(v || '').trim();
+  if (PAY_TYPES[s]) return s;
+  const hit = Object.entries(PAY_TYPES).find(([, label]) => label === s);
+  return hit ? hit[0] : 'once';
+}
+
+// 期限方案的到期日（含最後一天）：12/10 起 5 天 → 12/14；1/1 起 1 年 → 12/31
+export function passEndDate(start, len, unit) {
+  const n = Math.round(Number(len) || 0);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start || '') || n < 1) return '';
+  const base = new Date(start + 'T00:00:00Z');
+  if (unit === 'day') base.setUTCDate(base.getUTCDate() + n);
+  else {
+    const day = base.getUTCDate();
+    base.setUTCDate(1);
+    base.setUTCMonth(base.getUTCMonth() + n * (unit === 'year' ? 12 : 1));
+    const last = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0)).getUTCDate();
+    base.setUTCDate(Math.min(day, last));
+  }
+  base.setUTCDate(base.getUTCDate() - 1);
+  return base.toISOString().slice(0, 10);
+}
+
 // 是／否欄位：「是」「募資中」「true」「1」「v」都算是
 const truthy = v => v === true || /^(是|募資中|未上架|true|1|v|y|yes|✓)$/i.test(String(v ?? '').trim());
 
@@ -118,6 +149,9 @@ export function normalizeCourse(c) {
   let energy = Math.min(100, Math.max(0, Math.round(Number(c.energy) || 0)));
   if (noReplay && sessions.length) energy = Math.round(sessions.filter(s => s.attended === true).length / sessions.length * 100);
   if (preorder) energy = 0;
+  // 期限方案沒填到期日時，依開始日與期限自動算
+  let accessUntil = normalizeDate(c.accessUntil);
+  if (!accessUntil && cleanPayType(c.payType) === 'pass') accessUntil = passEndDate(normalizeDate(c.passStart) || normalizeDate(c.purchaseDate), c.passLen, c.passUnit);
   return {
     id: c.id || newId(),
     name: String(c.name || '').trim(),
@@ -127,18 +161,33 @@ export function normalizeCourse(c) {
     platform: String(c.platform || '').trim(),
     price: Math.max(0, Number(String(c.price ?? 0).replace(/[^\d.]/g, '')) || 0),
     purchaseDate: normalizeDate(c.purchaseDate),
-    accessUntil: normalizeDate(c.accessUntil),
+    accessUntil,
     energy,
     link: String(c.link || '').trim(),
     location: String(c.location || '').trim().slice(0, 200),
     preorder,
     launchDate: normalizeDate(c.launchDate),
     noReplay,
+    payType: cleanPayType(c.payType),
+    // 期限方案：從 passStart 起 passLen 個 passUnit（到期日寫在 accessUntil）
+    passStart: normalizeDate(c.passStart),
+    passLen: Math.min(9999, Math.max(0, Math.round(Number(c.passLen) || 0))),
+    passUnit: PASS_UNITS[c.passUnit] ? c.passUnit : 'day',
+    // 訂閱制：連到哪一筆訂閱（金額與到期日由 APP 依訂閱自動同步）
+    subId: String(c.subId || ''),
     sessions,
     lastStudiedAt: c.lastStudiedAt || null,
     createdAt: c.createdAt || now,
     updatedAt: c.updatedAt || now
   };
+}
+
+// 「5 天」「3 個月」「1 年」→ { passLen, passUnit }
+function parsePassLen(value) {
+  const m = String(value || '').match(/(\d+)\s*(天|日|個?月|年)?/);
+  if (!m) return { passLen: 0, passUnit: 'day' };
+  const unit = !m[2] || /天|日/.test(m[2]) ? 'day' : m[2] === '年' ? 'year' : 'month';
+  return { passLen: Number(m[1]), passUnit: unit };
 }
 
 export function csvToCourses(text) {
@@ -168,11 +217,15 @@ export function csvToCourses(text) {
       preorder: get('preorder'),
       launchDate: get('launchDate'),
       noReplay: get('noReplay'),
+      payType: get('payType'),
+      passStart: get('passStart'),
+      ...parsePassLen(get('passLen')),
       sessions,
       lastStudiedAt: get('lastStudiedAt') || null
     });
     // CSV 沒有的欄位不放進結果，合併時才會保留原本的設定
-    for (const key of ['preorder', 'launchDate', 'noReplay']) if (index[key] < 0) delete course[key];
+    for (const key of ['preorder', 'launchDate', 'noReplay', 'payType', 'passStart']) if (index[key] < 0) delete course[key];
+    if (index.passLen < 0) { delete course.passLen; delete course.passUnit; }
     return course;
   }).filter(c => c.name);
 }
@@ -189,6 +242,9 @@ export function coursesToCsv(courses) {
       if (key === 'purchaseDate' || key === 'accessUntil' || key === 'launchDate') return quote((c[key] || '').replace(/-/g, '/'));
       if (key === 'preorder') return c.preorder ? '募資中' : '';
       if (key === 'noReplay') return c.noReplay ? '是' : '';
+      if (key === 'payType') return PAY_TYPES[c.payType] || PAY_TYPES.once;
+      if (key === 'passStart') return quote(c.payType === 'pass' ? (c.passStart || '').replace(/-/g, '/') : '');
+      if (key === 'passLen') return quote(c.payType === 'pass' && c.passLen ? `${c.passLen} ${PASS_UNITS[c.passUnit] || '天'}` : '');
       if (key === 'lastStudiedAt') return quote((c.lastStudiedAt || '').slice(0, 10));
       return quote(c[key]);
     }).join(','));
@@ -216,6 +272,14 @@ export function mergeImport(existing, incoming) {
       preorder: 'preorder' in c ? c.preorder : old.preorder,
       launchDate: 'launchDate' in c ? c.launchDate : old.launchDate,
       noReplay: 'noReplay' in c ? c.noReplay : old.noReplay,
+      // CSV 不含訂閱連結：原本是訂閱制的課維持連結；期限方案欄位沒有就保留原本的
+      payType: old.payType === 'sub' ? 'sub' : ('payType' in c ? c.payType : old.payType),
+      subId: old.subId,
+      price: old.payType === 'sub' ? old.price : c.price,
+      accessUntil: old.payType === 'sub' ? old.accessUntil : c.accessUntil,
+      passStart: 'passStart' in c ? c.passStart : old.passStart,
+      passLen: 'passLen' in c ? c.passLen : old.passLen,
+      passUnit: 'passUnit' in c ? c.passUnit : old.passUnit,
       sessions,
       lastStudiedAt: c.lastStudiedAt || old.lastStudiedAt,
       createdAt: old.createdAt,

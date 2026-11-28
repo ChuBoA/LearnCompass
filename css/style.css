@@ -832,3 +832,19 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .session-where .session-att { display: none; flex: none; width: auto; min-height: 44px; border-radius: 12px; }
 .sessions.with-att .session-att { display: block; }
 @media (max-width: 720px) { .sessions.with-att .session-where { flex-wrap: wrap; } .sessions.with-att .session-where input { flex-basis: 100%; order: 3; } }
+
+/* 付費方式：期限方案、訂閱制 */
+.card-top { flex-wrap: wrap; justify-content: flex-start; }
+.card-top > .badge { margin-left: auto; }
+.pill.replay { background: color-mix(in srgb, var(--sky) 14%, transparent); color: color-mix(in srgb, var(--sky) 55%, var(--ink)); }
+.badge.sub { background: color-mix(in srgb, var(--sky) 14%, transparent); color: color-mix(in srgb, var(--sky) 55%, var(--ink)); }
+.badge.pass { background: color-mix(in srgb, var(--honey) 22%, transparent); color: color-mix(in srgb, var(--honey) 40%, var(--ink)); }
+.price-row strong .per { font-size: 13px; font-weight: 600; color: var(--muted); }
+.pass-line { display: grid; gap: 6px; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--honey) 12%, transparent); font-size: 13px; font-weight: 600; }
+.pass-line span { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pass-line small { font-weight: 400; color: var(--muted); }
+.pass-line i { display: block; height: 6px; border-radius: 99px; background: linear-gradient(90deg, var(--honey), var(--accent)) 0 0 / var(--p) 100% no-repeat, var(--surface-2); }
+.pass-line.ended { opacity: .65; }
+.sub-link-row { display: flex; gap: 8px; }
+.sub-link-row select { flex: 1; min-width: 0; min-height: 44px; }
+.field input:disabled { opacity: .7; cursor: not-allowed; }

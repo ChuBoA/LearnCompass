@@ -1,10 +1,10 @@
 import { createStore, getPushToken } from './store.js';
-import { csvToCourses, coursesToCsv, mergeImport, normalizeCourse, newId, sessionLink } from './csv.js';
+import { csvToCourses, coursesToCsv, mergeImport, normalizeCourse, newId, sessionLink, passEndDate, PASS_UNITS } from './csv.js';
 import {
   DEFAULT_SETTINGS, computeAlerts, courseStatus, daysLeft, upcomingSessions,
   formatSession, taipeiToday, idleDays, dayDiff,
   TRAVEL_MODES, isOnsite, sessionPlace, mapsDirUrl, mapsSearchUrl,
-  attendanceOf, noReplayEnded, isSelfPaced
+  attendanceOf, noReplayEnded, isSelfPaced, passProgress
 } from './reminders.js';
 import {
   AUTO_LOCK_CHOICES, lockSettings, needsUnlock, markUnlocked, markLocked, watchVisibility,
@@ -161,7 +161,9 @@ async function boot() {
     onCourses: async courses => {
       state.store = await storeReady;
       state.courses = courses.map(normalizeCourse);
+      state.coursesLoaded = true;
       render();
+      syncSubCourses();
     },
     onNotes: async notes => {
       state.store = await storeReady;
@@ -172,7 +174,15 @@ async function boot() {
     onSubs: async subs => {
       state.store = await storeReady;
       state.subs = subs.map(normalizeSub);
+      state.subsLoaded = true;
+      // 從課程編輯視窗按「新增訂閱」：存好後自動選到新的那一筆
+      if (state.pendingSubLink && $('#editor').open) {
+        const fresh = state.subs.filter(s => s.createdAt >= state.pendingSubLink).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        if (fresh) { state.pendingSubLink = null; fillSubOptions(fresh.id); syncPayType(false); }
+        else fillSubOptions($('#editor-form').subId.value);
+      }
       render();
+      syncSubCourses();
     }
   });
   state.store = await storeReady;
@@ -412,6 +422,22 @@ function bindEvents() {
     if (e.target.matches('.session-mode')) syncSessionRow(e.target.closest('.session-row'));
     if (e.target.matches('.session-place')) showMapPreview(e.target.value.trim() || form.location.value.trim());
   });
+  form.payType.addEventListener('change', () => {
+    // 改成期限方案時，開始日預設購買日
+    if (form.payType.value === 'pass' && !form.passStart.value) form.passStart.value = form.purchaseDate.value || taipeiToday();
+    syncPayType(true);
+  });
+  for (const name of ['passStart', 'passLen', 'passUnit']) form[name].addEventListener('change', () => syncPayType(true));
+  form.price.addEventListener('input', () => { if (form.payType.value === 'pass') syncPayType(false); });
+  form.accessUntil.addEventListener('change', () => { if (form.payType.value === 'pass') syncPayType(false); });
+  form.subId.addEventListener('change', () => syncPayType(false));
+  $('#btn-new-sub').addEventListener('click', () => {
+    // 新增完訂閱後，自動選到這一筆
+    state.pendingSubLink = new Date().toISOString();
+    openSubEditor(null);
+    $('#sub-form').name.value = form.platform.value || form.name.value;
+    updateSubPreview();
+  });
   form.preorder.addEventListener('change', syncCourseKind);
   form.noReplay.addEventListener('change', syncCourseKind);
   $('#sessions').addEventListener('change', e => { if (e.target.matches('.session-att')) syncCourseKind(); });
@@ -507,6 +533,7 @@ function sortedForExport() {
 // ---------- 畫面 ----------
 function render() {
   if (!state.user) return;
+  queueMicrotask(syncSubCourses);
   renderHero();
   renderFilters();
   const alerts = computeAlerts(state.courses, state.settings);
@@ -646,8 +673,49 @@ function courseBadge(course, today) {
     if (d < 0) return `<span class="badge preorder warn">⏳ 上架日已過 ${-d} 天</span>`;
     return `<span class="badge preorder" title="預計上架日 ${fmtDate(course.launchDate)}">⏳ ${d === 0 ? '預計今天上架' : `預計 ${fmtDate(course.launchDate)} 上架`}</span>`;
   }
-  if (course.noReplay) return `<span class="badge noreplay">📍 無回放</span>`;
+  if (course.noReplay) return `<span class="badge noreplay">🎬 無回放</span>`;
+  if (course.payType === 'sub') {
+    const sub = state.subs.find(s => s.id === course.subId);
+    if (!sub) return `<span class="badge muted">🔁 訂閱已刪除</span>`;
+    if (!course.accessUntil) return `<span class="badge sub">🔁 訂閱中</span>`;
+    const left = dayDiff(today, course.accessUntil);
+    if (left < 0) return `<span class="badge muted">🔁 訂閱已結束</span>`;
+    return `<span class="badge ${left <= 7 ? 'danger' : 'warn'}" title="訂閱已停止續訂">🔁 效期剩 ${left} 天</span>`;
+  }
+  if (course.payType === 'pass' && course.passStart && course.passStart > today) {
+    return `<span class="badge pass">⏱ ${fmtDate(course.passStart)} 開始</span>`;
+  }
   return expiryBadge(course, today);
+}
+
+// 價格列：訂閱制顯示每期價格，另外寫累計分攤
+function priceRow(c) {
+  if (c.payType === 'sub') {
+    const sub = state.subs.find(s => s.id === c.subId);
+    if (sub) {
+      const n = linkedCourses(sub.id).length;
+      return `<div class="price-row"><strong>🔁 ${priceText(sub.price, sub.currency)}<small class="per">／${cycleLabel(sub)}</small></strong>
+        <small title="訂閱累計已付${n > 1 ? `，平均分給 ${n} 門課` : ''}">累計${n > 1 ? '分攤' : ''}約 ${money(c.price)}</small></div>`;
+    }
+  }
+  return `<div class="price-row"><strong>${money(c.price)}</strong>${c.purchaseDate ? `<small>${fmtDate(c.purchaseDate)} 購入</small>` : ''}</div>`;
+}
+
+// 期限方案進度：第幾天／共幾天（一年期以月顯示）
+function passLine(c, today) {
+  const p = passProgress(c, today);
+  if (!p) return '';
+  const perDay = c.price > 0 ? `・每天約 ${money(c.price / p.total)}` : '';
+  const byMonth = p.total > 62;
+  const fmt = n => (byMonth ? `${Math.round(n / 30.44)}` : `${n}`);
+  let text;
+  if (today < p.start) text = `⏱ ${fmtDate(p.start)} 開始・共 ${byMonth ? `${fmt(p.total)} 個月` : `${p.total} 天`}`;
+  else if (today > p.end) text = `⏱ 方案已結束（共 ${byMonth ? `${fmt(p.total)} 個月` : `${p.total} 天`}）`;
+  else text = byMonth
+    ? `⏱ 已用 ${Math.max(1, Math.round(p.used / 30.44))}／${fmt(p.total)} 個月・剩 ${p.left} 天`
+    : `⏱ 第 ${p.used}／${p.total} 天・剩 ${p.left} 天`;
+  const pct = today < p.start ? 0 : Math.min(100, p.used / p.total * 100);
+  return `<div class="pass-line ${today > p.end ? 'ended' : ''}" style="--p:${pct}%"><span>${text}<small>${perDay.replace(/^・/, '')}</small></span><i></i></div>`;
 }
 
 // 學習能量：募資中鎖住、無回放課顯示出席，其他可以拉
@@ -678,6 +746,7 @@ function courseCard(c, today, noteCount = 0) {
   <article class="card ${status}" data-id="${esc(c.id)}" style="--h:${h}">
     <div class="card-top">
       <span class="pill">${emojiOf(c.category)} ${esc(c.category || '未分類')}</span>
+      ${!c.noReplay && (c.sessions || []).some(isOnsite) ? '<span class="pill replay" title="實體課，有回放影片">🎬 有回放</span>' : ''}
       ${courseBadge(c, today)}
     </div>
     <h3>${esc(c.name)}</h3>
@@ -687,10 +756,8 @@ function courseCard(c, today, noteCount = 0) {
       <span>${icon('user')}${esc(c.teacher || '—')}</span>
       <span>${icon('globe')}${esc(c.platform || '—')}</span>
     </div>
-    <div class="price-row">
-      <strong>${money(c.price)}</strong>
-      ${c.purchaseDate ? `<small>${fmtDate(c.purchaseDate)} 購入</small>` : ''}
-    </div>
+    ${priceRow(c)}
+    ${passLine(c, today)}
     ${energyBlock(c, today)}
     <div class="card-actions">
       ${link ? `<a class="btn dark" data-action="go" href="${esc(link)}" target="_blank" rel="noopener">前往課程${icon('arrow')}</a>`
@@ -1401,6 +1468,10 @@ function renderStats() {
   const allSessions = list.flatMap(c => c.sessions || []);
   const onsiteCount = allSessions.filter(isOnsite).length;
   const upcomingOnsite = allSessions.filter(s => isOnsite(s) && s.at.slice(0, 10) >= today).length;
+  // 期限方案：平均每天成本；訂閱制：連到幾筆訂閱
+  const passes = list.map(c => ({ c, p: passProgress(c, today) })).filter(x => x.p);
+  const passPerDay = passes.length ? sum(passes, x => x.c.price) / sum(passes, x => x.p.total) : 0;
+  const subCourses = list.filter(c => c.payType === 'sub');
   const wake = list.filter(c => isSelfPaced(c) && courseStatus(c, today) !== 'expired' && c.energy < 100)
     .map(c => ({ c, idle: c.price * (100 - c.energy) / 100 }))
     .sort((a, b) => b.idle - a.idle).slice(0, 10);
@@ -1422,6 +1493,8 @@ function renderStats() {
           <i class="dot ${k}"></i>${STATUS_LABEL[k]}<b>${statusOf(k).count}</b><small>${money(statusOf(k).spend)}</small>
         </button>`).join('')}</div>
       ${allSessions.length ? `<p class="muted-text session-split">上課場次：📍 實體課 <b>${onsiteCount}</b> 堂／💻 直播 <b>${allSessions.length - onsiteCount}</b> 堂${upcomingOnsite ? `・之後還有 ${upcomingOnsite} 堂實體課` : ''}</p>` : ''}
+      ${passes.length ? `<p class="muted-text session-split">⏱ 期限方案 <b>${passes.length}</b> 門・共 ${money(sum(passes, x => x.c.price))}・平均每天約 <b>${money(passPerDay)}</b></p>` : ''}
+      ${subCourses.length ? `<p class="muted-text session-split">🔁 訂閱制課程 <b>${subCourses.length}</b> 門・金額為訂閱累計已付的平均分攤（訂閱本身的統計在「訂閱」分頁）</p>` : ''}
     </div>
 
     <div class="panel">
@@ -1666,6 +1739,80 @@ function addSessionRow(session, focus = false) {
   if (focus) row.querySelector('input').focus();
 }
 
+// ---------- 訂閱制課程 ----------
+const linkedCourses = subId => state.courses.filter(c => c.payType === 'sub' && c.subId === subId);
+
+// 訂閱制課程的金額與到期日：累計已付平均分給連到的課；停止續訂時到期日 = 效期最後一天
+function subCourseFields(course, today = taipeiToday()) {
+  const sub = state.subs.find(s => s.id === course.subId);
+  if (!sub) return null;
+  const others = linkedCourses(sub.id).filter(c => c.id !== course.id).length;
+  const linked = others + 1;
+  const price = Math.round(paidSummary(sub, today, subRates()).total / linked);
+  const accessUntil = willRenew(sub, today) ? '' : addDays(accessEnd(sub), -1);
+  return { price, accessUntil, linked, sub };
+}
+
+// 訂閱變動（扣款、暫停、取消、匯率）後，把連到它的課程金額與到期日同步存起來
+// （存起來推播腳本與統計才用得到；只有數字有變才寫入）
+async function syncSubCourses() {
+  if (state.syncingSubs || !state.subsLoaded || !state.coursesLoaded || !state.store) return;
+  state.syncingSubs = true;
+  try {
+    for (const c of state.courses) {
+      if (c.payType !== 'sub' || !c.subId) continue;
+      const d = subCourseFields(c);
+      if (!d || (d.price === c.price && d.accessUntil === (c.accessUntil || ''))) continue;
+      await state.store.save(normalizeCourse({ ...c, price: d.price, accessUntil: d.accessUntil }));
+    }
+  } catch (e) {
+    console.warn('同步訂閱制課程失敗', e);
+  } finally {
+    state.syncingSubs = false;
+  }
+}
+
+// 訂閱下拉選單
+function fillSubOptions(selected = '') {
+  const sel = $('#editor-form').subId;
+  const subs = [...state.subs].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+  sel.innerHTML = `<option value="">— 選擇一筆訂閱 —</option>` + subs.map(s =>
+    `<option value="${esc(s.id)}">${esc(s.name)}（${esc(priceText(s.price, s.currency))}／${esc(cycleLabel(s))}${subStatus(s) === 'active' ? '' : subStatus(s) === 'paused' ? '・暫停中' : '・已取消'}）</option>`).join('');
+  sel.value = subs.some(s => s.id === selected) ? selected : '';
+}
+
+// 付費方式：顯示對應欄位；期限方案自動算到期日；訂閱制的金額與到期日跟著訂閱
+function syncPayType(recalc = false) {
+  const form = $('#editor-form');
+  const type = form.payType.value;
+  $$('#editor-form .pay-pass').forEach(el => { el.hidden = type !== 'pass'; });
+  $$('#editor-form .pay-sub').forEach(el => { el.hidden = type !== 'sub'; });
+  const priceHint = $('#price-hint');
+  const accessHint = $('#access-hint');
+  form.price.disabled = type === 'sub';
+  form.accessUntil.disabled = type === 'sub';
+  priceHint.hidden = type !== 'sub' && type !== 'pass';
+  if (type === 'pass') {
+    if (recalc) {
+      const end = passEndDate(form.passStart.value || form.purchaseDate.value, form.passLen.value, form.passUnit.value);
+      if (end) form.accessUntil.value = end;
+    }
+    const days = form.accessUntil.value && (form.passStart.value || form.purchaseDate.value)
+      ? dayDiff(form.passStart.value || form.purchaseDate.value, form.accessUntil.value) + 1 : 0;
+    priceHint.textContent = days > 0 && Number(form.price.value) > 0 ? `每天約 ${money(Number(form.price.value) / days)}` : '';
+    priceHint.hidden = !priceHint.textContent;
+    accessHint.textContent = '依方案開始日與期限自動計算，也可以手動改';
+  } else if (type === 'sub') {
+    const draft = { payType: 'sub', subId: form.subId.value, id: state.editingId };
+    const derived = form.subId.value ? subCourseFields(draft) : null;
+    if (derived) { form.price.value = derived.price; form.accessUntil.value = derived.accessUntil; }
+    priceHint.textContent = derived ? `依訂閱累計已付，平均分給 ${derived.linked} 門課` : '先選一筆訂閱';
+    accessHint.textContent = derived ? (derived.accessUntil ? '訂閱已停止續訂，效期到這天' : '訂閱持續中，沒有到期日') : '跟著訂閱的效期';
+  } else {
+    accessHint.textContent = '沒有期限請留空';
+  }
+}
+
 // 募資中／無回放：調整編輯視窗（預計上架日、出席欄、學習能量鎖定）
 function syncCourseKind() {
   const form = $('#editor-form');
@@ -1710,6 +1857,7 @@ function showMapPreview(place) {
 function openEditor(id) {
   const course = id ? state.courses.find(c => c.id === id) : null;
   state.editingId = course ? course.id : null;
+  state.pendingSubLink = null;
   const form = $('#editor-form');
   form.reset();
   const c = course || { energy: 0, purchaseDate: taipeiToday(), sessions: [] };
@@ -1718,6 +1866,12 @@ function openEditor(id) {
   }
   form.preorder.value = c.preorder ? '1' : '';
   form.noReplay.checked = !!c.noReplay;
+  form.payType.value = c.payType || 'once';
+  form.passStart.value = c.passStart || '';
+  form.passLen.value = c.passLen || '';
+  form.passUnit.value = c.passUnit || 'day';
+  fillSubOptions(c.subId || '');
+  syncPayType(false);
   $('#energy-out').textContent = (c.energy || 0) + '%';
   $('#sessions').innerHTML = '';
   (c.sessions || []).forEach(s => addSessionRow(s));
@@ -1730,6 +1884,8 @@ function openEditor(id) {
 async function submitEditor(e) {
   e.preventDefault();
   const form = e.target;
+  if (form.payType.value === 'sub' && !form.subId.value) { toast('請選擇要連到哪一筆訂閱，或改成其他付費方式'); form.subId.focus(); return; }
+  if (form.payType.value === 'pass' && !(Number(form.passLen.value) >= 1)) { toast('請填方案期限，例如 5 天'); form.passLen.focus(); return; }
   const old = state.courses.find(c => c.id === state.editingId);
   const now = new Date().toISOString();
   const energy = Number(form.energy.value);
@@ -1753,6 +1909,11 @@ async function submitEditor(e) {
     // 從募資中改成已上架：上架日沒填或在未來，就記成今天（「久未學習」從這天開始算）
     preorder, launchDate: old?.preorder && !preorder && (!form.launchDate.value || form.launchDate.value > taipeiToday()) ? taipeiToday() : form.launchDate.value,
     noReplay: form.noReplay.checked,
+    payType: form.payType.value,
+    passStart: form.payType.value === 'pass' ? form.passStart.value : '',
+    passLen: form.payType.value === 'pass' ? form.passLen.value : 0,
+    passUnit: form.passUnit.value,
+    subId: form.payType.value === 'sub' ? form.subId.value : '',
     sessions, updatedAt: now,
     lastStudiedAt: old && energy > old.energy ? now : old?.lastStudiedAt || null
   };
@@ -1871,6 +2032,8 @@ function subRow(sub, today) {
   const extra = [`累計 ${paidCount(sub, today)} 次`];
   if (stats.pauses) extra.push(`暫停 ${stats.pauses} 次`);
   if (stats.giftDays) extra.push(`贈送 ${stats.giftDays} 天`);
+  const courses = linkedCourses(sub.id);
+  if (courses.length) extra.push(`📚 包含 ${courses.length} 門課`);
   if (sub.feePct > 0) extra.push(`手續費 ${sub.feePct}%`);
   return `<li>
     <button type="button" class="sub-row ${status}" data-action="edit-sub" data-id="${esc(sub.id)}" style="--h:${h}">
@@ -2432,6 +2595,8 @@ function updateSubPreview() {
   if (st.periods > 1 || st.pauses) {
     parts.push(`共訂閱 ${fmtMonths(st.activeMonths)}${st.pauses ? `、暫停 ${st.pauses} 次（共 ${fmtMonths(st.pausedMonths)}）` : ''}${st.saved >= 1 ? `，暫停期間約省下 ${money(st.saved)}` : ''}`);
   }
+  const courses = state.editingSubId ? linkedCourses(state.editingSubId) : [];
+  if (courses.length) parts.push(`包含課程：${courses.map(c => `《${c.name}》`).join('、')}${courses.length > 1 ? `（累計已付平均分給這 ${courses.length} 門課）` : ''}`);
   preview.textContent = parts.join('・');
 }
 
@@ -2477,7 +2642,9 @@ async function submitSubEditor(e) {
 async function deleteCurrentSub() {
   const sub = state.subs.find(s => s.id === state.editingSubId);
   if (!sub) return;
-  if (!confirm(`確定要刪除「${sub.name}」嗎？\n刪除後累計已付的紀錄也會消失。\n如果只是不再續訂，建議按「取消訂閱」保留紀錄。`)) return;
+  const courses = linkedCourses(sub.id);
+  const note = courses.length ? `\n有 ${courses.length} 門課連到這筆訂閱，刪除後會保留目前的金額，但不再自動更新。` : '';
+  if (!confirm(`確定要刪除「${sub.name}」嗎？\n刪除後累計已付的紀錄也會消失。${note}\n如果只是不再續訂，建議按「取消訂閱」保留紀錄。`)) return;
   $('#sub-editor').close();
   await state.store.removeSub(sub.id);
   toast('已刪除訂閱');

@@ -88,6 +88,19 @@ export function courseStatus(course, today) {
   return 'inProgress';
 }
 
+// 期限方案還沒開始
+export const passNotStarted = (course, today) => course.payType === 'pass' && !!course.passStart && course.passStart > today;
+
+// 期限方案的進度：第幾天／共幾天
+export function passProgress(course, today) {
+  if (course.payType !== 'pass' || !course.accessUntil) return null;
+  const start = course.passStart || course.purchaseDate;
+  if (!start) return null;
+  const total = dayDiff(start, course.accessUntil) + 1;
+  const used = Math.min(total, Math.max(0, dayDiff(start, today) + 1));
+  return { start, end: course.accessUntil, total, used, left: Math.max(0, dayDiff(today, course.accessUntil)) };
+}
+
 // 還需要「自己找時間學」的課：募資中、無回放課都不算（不會被催「久未學習」）
 export const isSelfPaced = course => !course.preorder && !course.noReplay;
 
@@ -98,9 +111,9 @@ export function upcomingSessions(course, today) {
 }
 
 export function idleDays(course, today) {
-  // 募資課上架後，從上架日開始算（不是購買日）
-  const start = course.launchDate && course.launchDate <= today && course.launchDate > (course.purchaseDate || '')
-    ? course.launchDate : course.purchaseDate;
+  // 從「可以開始學」的那天算：募資課的上架日、期限方案的開始日（比購買日晚的話）
+  const start = [course.purchaseDate, course.launchDate, course.payType === 'pass' ? course.passStart : '']
+    .filter(d => d && d <= today).sort().pop() || course.purchaseDate;
   const last = (course.lastStudiedAt || '').slice(0, 10) || start;
   return last ? dayDiff(last, today) : null;
 }
@@ -134,7 +147,7 @@ export function computeAlerts(courses, settings = DEFAULT_SETTINGS, now = new Da
       }
     }
     const idle = idleDays(c, today);
-    if (isSelfPaced(c) && unfinished && (left === null || left >= 0) && idle !== null && idle >= settings.staleDays) {
+    if (isSelfPaced(c) && !passNotStarted(c, today) && unfinished && (left === null || left >= 0) && idle !== null && idle >= settings.staleDays) {
       stale.push({ course: c, idleDays: idle });
     }
   }
@@ -150,6 +163,17 @@ export function computeAlerts(courses, settings = DEFAULT_SETTINGS, now = new Da
 export function computePushMessages(courses, settings = DEFAULT_SETTINGS, now = new Date()) {
   const { today, expiring, sessions, stale, launches } = computeAlerts(courses, settings, now);
   const messages = [];
+
+  // 短期方案（7 天以內）開始前一天：提醒空出時間
+  for (const c of courses) {
+    const p = passProgress(c, today);
+    if (!p || p.total > 7 || dayDiff(today, p.start) !== 1) continue;
+    messages.push({
+      tag: `pass-${c.id}-${p.start}`,
+      title: '⏱ 明天開始的課程方案',
+      body: `《${c.name}》明天開始，共 ${p.total} 天（到 ${p.end.replace(/-/g, '/')}），記得空出時間！`
+    });
+  }
 
   // 募資課預計上架日當天
   for (const { course, daysUntil } of launches) {
