@@ -105,10 +105,14 @@
         <div class="toolbar">
           <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="nq" type="search" placeholder="搜尋筆記、標籤或課程…" autocomplete="off"></label>
           <div class="filters">
-            <select id="n-course" aria-label="依課程篩選"></select>
+            <div class="seg-filter" id="n-view" role="group" aria-label="筆記檢視方式">
+              <button type="button" data-action="note-view" data-value="folders">📁 資料夾</button>
+              <button type="button" data-action="note-view" data-value="all">📄 全部筆記</button>
+            </div>
             <button class="btn primary" type="button" data-action="new-note"><svg class="i"><use href="#i-plus"/></svg>新增筆記</button>
           </div>
         </div>
+        <div class="folder-bar" id="folder-bar" hidden></div>
         <p class="result-count" id="note-count"></p>
         <div class="note-grid" id="note-grid"></div>
       </section>

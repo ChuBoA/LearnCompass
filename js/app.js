@@ -47,7 +47,8 @@ const state = {
   pinWaitUntil: 0,
   pinMode: 'set',
   notes: [],
-  noteCourse: '',     // 筆記頁的課程篩選：'' 全部、'__none' 未連結課程、或課程 id
+  noteCourse: '',     // 筆記頁目前打開的資料夾：'' 沒打開、'__none' 隨手記、或課程 id
+  noteView: (() => { try { return localStorage.getItem('lc.noteView') === 'all' ? 'all' : 'folders'; } catch { return 'folders'; } })(),
   noteDraft: null,    // 編輯中的筆記
   noteDirty: false,
   noteTimer: null,
@@ -360,6 +361,14 @@ function bindEvents() {
       case 'pin-course': togglePin(id); break;
       case 'attend': markAttendance(id, el.dataset.at, el.dataset.value === 'yes'); break;
       case 'note-tag': $('#nq').value = el.dataset.tag; renderNotes(); break;
+      case 'note-view':
+        state.noteView = el.dataset.value === 'all' ? 'all' : 'folders';
+        state.noteCourse = '';
+        try { localStorage.setItem('lc.noteView', state.noteView); } catch { /* 忽略 */ }
+        renderNotes();
+        break;
+      case 'open-folder': state.noteCourse = el.dataset.id; $('#nq').value = ''; renderNotes(); scrollTo({ top: 0 }); break;
+      case 'close-folder': state.noteCourse = ''; $('#nq').value = ''; renderNotes(); break;
       case 'drive-connect': syncDrive(true).then(renderSettingsIfOpen); break;
       case 'drive-disconnect':
         if (confirm('中斷與 Google 雲端硬碟的連結？\n已上傳的檔案會留在你的雲端硬碟；之後要看原圖或上傳新附件時再連結即可。')) {
@@ -371,7 +380,6 @@ function bindEvents() {
 
   // 筆記
   $('#nq').addEventListener('input', renderNotes);
-  $('#n-course').addEventListener('change', e => { state.noteCourse = e.target.value; renderNotes(); });
   $('#note-grid').addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.note-card')) { e.preventDefault(); openNote(e.target.dataset.id); }
   });
@@ -805,29 +813,76 @@ function relTime(iso) {
   return day.slice(0, 4) === today.slice(0, 4) ? `${day.slice(5, 7)}/${day.slice(8, 10)}` : fmtDate(day);
 }
 
-function renderNoteFilters() {
-  const sel = $('#n-course');
-  const counts = noteCounts();
-  const unlinked = state.notes.filter(n => !n.courseId || !courseById(n.courseId)).length;
-  const courses = state.courses.filter(c => counts.has(c.id) || c.id === state.noteCourse)
-    .sort((a, b) => (counts.get(b.id) || 0) - (counts.get(a.id) || 0) || a.name.localeCompare(b.name, 'zh-Hant'));
-  sel.innerHTML = `<option value="">全部筆記（${state.notes.length}）</option>`
-    + `<option value="__none">未連結課程（${unlinked}）</option>`
-    + courses.map(c => `<option value="${esc(c.id)}">${emojiOf(c.category)} ${esc(c.name.length > 24 ? c.name.slice(0, 24) + '…' : c.name)}（${counts.get(c.id) || 0}）</option>`).join('');
-  sel.value = state.noteCourse;
-  if (sel.value !== state.noteCourse) { state.noteCourse = ''; sel.value = ''; }
-}
+// 筆記屬於哪個資料夾：課程 id；沒連課程（或課程已刪除）的歸「隨手記」
+const folderOf = n => (n.courseId && courseById(n.courseId) ? n.courseId : '__none');
+
+// 搜尋文字（有搜尋時跨所有資料夾找）
+const noteQuery = () => $('#nq').value.trim().toLowerCase().replace(/^#/, '');
 
 function filteredNotes() {
-  const q = $('#nq').value.trim().toLowerCase().replace(/^#/, '');
-  const f = state.noteCourse;
+  const q = noteQuery();
+  // 有搜尋：跨所有資料夾；沒搜尋：只看打開的資料夾（沒打開就是全部）
+  const f = q ? '' : state.noteCourse;
   return state.notes.filter(n => {
-    const course = courseById(n.courseId);
-    if (f === '__none' && course) return false;
-    if (f && f !== '__none' && n.courseId !== f) return false;
+    if (f && folderOf(n) !== f) return false;
     if (!q) return true;
+    const course = courseById(n.courseId);
     return [n.title, n.text, n.tags.join(' '), course?.name || ''].join(' ').toLowerCase().includes(q);
   }).sort((a, b) => (b.pinned - a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+}
+
+// 依課程分成資料夾：有置頂筆記的排前面，其他依最近更新
+function noteFolders() {
+  const map = new Map();
+  for (const n of state.notes) {
+    const id = folderOf(n);
+    const f = map.get(id) || { id, course: courseById(id), notes: [] };
+    f.notes.push(n);
+    map.set(id, f);
+  }
+  const folders = [...map.values()].map(f => {
+    f.notes.sort((a, b) => (b.pinned - a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+    f.latest = f.notes.reduce((m, n) => (n.updatedAt > m ? n.updatedAt : m), '');
+    f.pinned = f.notes.some(n => n.pinned);
+    return f;
+  });
+  return folders.sort((a, b) => (b.pinned - a.pinned) || b.latest.localeCompare(a.latest));
+}
+
+function folderCard(f) {
+  const name = f.course ? f.course.name : '隨手記';
+  const emoji = f.course ? emojiOf(f.course.category) : '📝';
+  const h = hueOf(f.course?.category || '筆記');
+  const latest = [...f.notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const cover = f.notes.flatMap(n => n.attachments).find(a => a.kind === 'image' && a.thumb);
+  return `
+  <button type="button" class="folder-card ${f.pinned ? 'pinned' : ''}" data-action="open-folder" data-id="${esc(f.id)}" style="--h:${h}">
+    <span class="folder-icon" aria-hidden="true">📁<i>${emoji}</i></span>
+    <span class="folder-main">
+      <strong>${esc(name)}</strong>
+      <small>${f.notes.length} 篇・${relTime(f.latest)} 更新${f.pinned ? `・${icon('pin')}置頂` : ''}</small>
+      ${latest ? `<span class="folder-latest">最新：${esc(latest.title || '無標題筆記')}</span>` : ''}
+    </span>
+    ${cover ? `<img class="folder-cover" src="${cover.thumb}" alt="" loading="lazy">` : ''}
+  </button>`;
+}
+
+// 資料夾裡的筆記上方：返回與資料夾名稱
+function renderFolderBar(q) {
+  const bar = $('#folder-bar');
+  const id = state.noteCourse;
+  if (q) {
+    bar.hidden = false;
+    bar.innerHTML = `<span class="fb-title">${icon('search')}搜尋「${esc(q)}」<small>跨所有資料夾</small></span>
+      <button type="button" class="btn ghost small" data-action="close-folder">清除搜尋</button>`;
+    return;
+  }
+  if (!id) { bar.hidden = true; bar.innerHTML = ''; return; }
+  const course = courseById(id);
+  const count = state.notes.filter(n => folderOf(n) === id).length;
+  bar.hidden = false;
+  bar.innerHTML = `<button type="button" class="btn ghost small" data-action="close-folder">${icon('back-arrow')}${state.noteView === 'all' ? '全部筆記' : '全部資料夾'}</button>
+    <span class="fb-title">📁 ${course ? `${emojiOf(course.category)} ${esc(course.name)}` : '📝 隨手記'}<small>${count} 篇</small></span>`;
 }
 
 function noteCard(n) {
@@ -857,10 +912,24 @@ function noteCard(n) {
 }
 
 function renderNotes() {
-  renderNoteFilters();
+  // 打開的資料夾已不存在（例如課程刪掉、筆記移走），回到資料夾列表
+  if (state.noteCourse && state.noteCourse !== '__none' && !courseById(state.noteCourse)) state.noteCourse = '';
+  $$('#n-view button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.value === state.noteView)));
+  const q = noteQuery();
+  renderFolderBar(q);
+  const grid = $('#note-grid');
+  // 資料夾列表
+  if (!q && !state.noteCourse && state.noteView === 'folders' && state.notes.length) {
+    const folders = noteFolders();
+    $('#note-count').textContent = `${folders.length} 個資料夾・共 ${state.notes.length} 篇筆記`;
+    grid.classList.add('folders');
+    grid.innerHTML = folders.map(folderCard).join('');
+    return;
+  }
+  grid.classList.remove('folders');
   const list = filteredNotes();
-  const course = courseById(state.noteCourse);
-  $('#note-count').textContent = state.notes.length ? `共 ${list.length} 篇筆記${course ? `・${course.name}` : ''}` : '';
+  const course = q ? null : courseById(state.noteCourse);
+  $('#note-count').textContent = state.notes.length ? (q ?`找到 ${list.length} 篇筆記` : state.noteCourse ? '' : `共 ${list.length} 篇筆記`) : '';
   if (list.length) {
     $('#note-grid').innerHTML = list.map(noteCard).join('');
   } else if (course) {
