@@ -850,3 +850,13 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .sub-link-row { display: flex; gap: 8px; }
 .sub-link-row select { flex: 1; min-width: 0; min-height: 44px; }
 .field input:disabled { opacity: .7; cursor: not-allowed; }
+
+/* 釘選課程 */
+.card-top > .badge + .pin-btn, .card-top > .pin-btn { margin-left: 0; }
+.card-top > .badge { margin-left: auto; }
+.card-top > .pill + .pin-btn { margin-left: auto; }
+.pin-btn { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: .55; transition: opacity .15s, background .15s, color .15s; }
+.pin-btn .i { width: 17px; height: 17px; }
+.pin-btn:hover, .pin-btn:focus-visible { opacity: 1; background: var(--surface-2); }
+.pin-btn[aria-pressed="true"] { opacity: 1; color: #fff; background: var(--accent); transform: rotate(-20deg); }
+.card.pinned { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow); }

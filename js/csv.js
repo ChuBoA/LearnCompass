@@ -178,6 +178,8 @@ export function normalizeCourse(c) {
     passUnit: PASS_UNITS[c.passUnit] ? c.passUnit : 'day',
     // 訂閱制：連到哪一筆訂閱（金額與到期日由 APP 依訂閱自動同步）
     subId: String(c.subId || ''),
+    // 釘選：課程列表一律排在最前面
+    pinned: c.pinned === true,
     sessions,
     lastStudiedAt: c.lastStudiedAt || null,
     createdAt: c.createdAt || now,
@@ -278,6 +280,7 @@ export function mergeImport(existing, incoming) {
       // CSV 不含訂閱連結：原本是訂閱制的課維持連結；期限方案欄位沒有就保留原本的
       payType: old.payType === 'sub' ? 'sub' : ('payType' in c ? c.payType : old.payType),
       subId: old.subId,
+      pinned: old.pinned,
       price: old.payType === 'sub' ? old.price : c.price,
       accessUntil: old.payType === 'sub' ? old.accessUntil : c.accessUntil,
       passStart: 'passStart' in c ? c.passStart : old.passStart,

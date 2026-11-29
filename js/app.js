@@ -357,6 +357,7 @@ function bindEvents() {
       case 'open-note': openNote(id); break;
       case 'course-notes': state.noteCourse = id; $('#nq').value = ''; switchTab('notes'); break;
       case 'mark-launched': markLaunched(id); break;
+      case 'pin-course': togglePin(id); break;
       case 'attend': markAttendance(id, el.dataset.at, el.dataset.value === 'yes'); break;
       case 'note-tag': $('#nq').value = el.dataset.tag; renderNotes(); break;
       case 'drive-connect': syncDrive(true).then(renderSettingsIfOpen); break;
@@ -657,7 +658,9 @@ function filteredCourses() {
     energyAsc: (a, b) => a.energy - b.energy || b.price - a.price,
     energyDesc: (a, b) => b.energy - a.energy
   };
-  return list.sort(sorters[$('#f-sort').value] || sorters.purchaseDesc);
+  // 釘選的課一律排最前面，同一組內再照選的排序
+  const sorter = sorters[$('#f-sort').value] || sorters.purchaseDesc;
+  return list.sort((a, b) => (b.pinned === true) - (a.pinned === true) || sorter(a, b));
 }
 
 function expiryBadge(course, today) {
@@ -746,11 +749,12 @@ function courseCard(c, today, noteCount = 0) {
   const link = safeUrl(c.link);
   const h = hueOf(c.category || '其他');
   return `
-  <article class="card ${status}" data-id="${esc(c.id)}" style="--h:${h}">
+  <article class="card ${status}${c.pinned ? ' pinned' : ''}" data-id="${esc(c.id)}" style="--h:${h}">
     <div class="card-top">
       <span class="pill">${emojiOf(c.category)} ${esc(c.category || '未分類')}</span>
       ${!c.noReplay && (c.sessions || []).some(isOnsite) ? '<span class="pill replay" title="實體課，有回放影片">🎬 有回放</span>' : ''}
       ${courseBadge(c, today)}
+      <button type="button" class="pin-btn" data-action="pin-course" data-id="${esc(c.id)}" aria-pressed="${c.pinned ? 'true' : 'false'}" aria-label="${c.pinned ? '取消釘選' : '釘選在最上面'}" title="${c.pinned ? '取消釘選' : '釘選在最上面'}">${icon('pin')}</button>
     </div>
     <h3>${esc(c.name)}</h3>
     ${c.note ? `<p class="note" title="點一下展開">${linkify(c.note)}</p>` : ''}
@@ -1339,6 +1343,14 @@ function alertItem(c, sideHtml, extra = '', session = null) {
       <button class="btn soft small icon-only" type="button" data-action="edit" data-id="${esc(c.id)}" aria-label="編輯">${icon('edit')}</button>
     </div>
   </li>`;
+}
+
+// 釘選／取消釘選課程（釘選的課在列表最前面）
+async function togglePin(id) {
+  const course = state.courses.find(c => c.id === id);
+  if (!course) return;
+  await saveCourse({ ...course, pinned: !course.pinned, updatedAt: new Date().toISOString() });
+  toast(course.pinned ? `已取消釘選《${course.name}》` : `已釘選《${course.name}》📌`);
 }
 
 // 募資課上架了：轉成一般課程，上架日沒填或在未來就記成今天
