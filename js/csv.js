@@ -73,23 +73,24 @@ export function sessionLink(value) {
   return /^[\w-]+(\.[\w-]+)+([\/?#].*)?$/.test(v) ? ('https://' + v).slice(0, 1000) : '';
 }
 
-// "2026-11-02 20:30 第一周 https://…; 2026-11-09 14:00 第二週 @台北市…" ⇄ [{at, label, link, mode, place}]
-// 連結放在說明後面；「@」表示實體課，後面接這堂的地點（只寫「@」就用課程的上課地點）
+// "2026-11-02 20:30-22:00 第一周 https://…; 2026-11-09 14:00 第二週 @台北市…" ⇄ [{at, endTime, label, link, mode, place}]
+// 時間後面可接「-下課時間」；連結放在說明後面；「@」表示實體課，後面接這堂的地點（只寫「@」就用課程的上課地點）
 function parseSessionsField(value) {
   return String(value || '').split(/[;；\n]/).map(s => s.trim()).filter(Boolean).map(s => {
-    const m = s.match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})(?:[ T](\d{1,2}:\d{2}))?\s*(.*)$/);
+    const m = s.match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})(?:[ T](\d{1,2}:\d{2})(?:\s*[-–~～]\s*(\d{1,2}:\d{2}))?)?\s*(.*)$/);
     if (!m) return null;
     const time = m[2] ? 'T' + m[2].padStart(5, '0') : '';
+    const endTime = m[3] ? m[3].padStart(5, '0') : '';
     // 「@」前面要有空白（或在最前面），避免把網址裡的 @ 當成地點
-    const at = (m[3] || '').match(/^(.*?)(?:(?:^|\s+)@(.*))?$/);
+    const at = (m[4] || '').match(/^(.*?)(?:(?:^|\s+)@(.*))?$/);
     const rest = at[1].match(/^(.*?)\s*(https?:\/\/\S+)?$/);
     const onsite = at[2] !== undefined;
-    return { at: normalizeDate(m[1]) + time, label: rest[1] || '', link: rest[2] || '', mode: onsite ? 'onsite' : 'online', place: onsite ? at[2].trim() : '' };
+    return { at: normalizeDate(m[1]) + time, endTime, label: rest[1] || '', link: rest[2] || '', mode: onsite ? 'onsite' : 'online', place: onsite ? at[2].trim() : '' };
   }).filter(Boolean);
 }
 
 function formatSessionsField(sessions) {
-  return (sessions || []).map(s => `${s.at.replace('T', ' ')}${s.label ? ' ' + s.label : ''}${s.link ? ' ' + s.link : ''}${s.mode === 'onsite' ? ' @' + (s.place || '') : ''}`).join('; ');
+  return (sessions || []).map(s => `${s.at.replace('T', ' ')}${s.endTime ? '-' + s.endTime : ''}${s.label ? ' ' + s.label : ''}${s.link ? ' ' + s.link : ''}${s.mode === 'onsite' ? ' @' + (s.place || '') : ''}`).join('; ');
 }
 
 function normalizeSession(s) {
@@ -100,6 +101,8 @@ function normalizeSession(s) {
     link: sessionLink(s.link),
     mode: onsite ? 'onsite' : 'online',
     place: onsite ? String(s.place || '').trim().slice(0, 200) : '',
+    // 下課時間（選填）："HH:MM"，要晚於開始時間
+    endTime: /^\d{2}:\d{2}$/.test(s.endTime || '') && String(s.at).length > 10 && s.endTime > String(s.at).slice(11, 16) ? s.endTime : '',
     // 出席紀錄（無回放課用）：true 有出席、false 缺席、null 還沒記錄
     attended: s.attended === true || s.attended === false ? s.attended : null
   };

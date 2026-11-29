@@ -48,11 +48,18 @@ export function weekdayLabel(dateStr) {
   return WEEKDAYS[weekdayOf(dateStr)];
 }
 
-// "2026-11-02T20:30" → "11/02（一）20:30"
-export function formatSession(at) {
+// "2026-11-02T20:30" → "11/02（一）20:30"；有結束時間 → "11/02（一）20:30–22:00"
+export function formatSession(at, endTime = '') {
   const d = at.slice(0, 10);
-  const time = at.length > 10 ? ' ' + at.slice(11, 16) : '';
+  const time = at.length > 10 ? ' ' + sessionTime(at, endTime) : '';
   return `${d.slice(5, 7)}/${d.slice(8, 10)}（${weekdayLabel(d)}）${time}`.trim();
+}
+
+// 上課時段文字："20:30" 或 "20:30–22:00"
+export function sessionTime(at, endTime = '') {
+  if (!at || at.length <= 10) return '';
+  const start = at.slice(11, 16);
+  return endTime && endTime > start ? `${start}–${endTime}` : start;
 }
 
 export function daysLeft(course, today) {
@@ -197,7 +204,7 @@ export function computePushMessages(courses, settings = DEFAULT_SETTINGS, now = 
   if (settings.sessionNotify) {
     for (const { course, session, daysUntil } of sessions) {
       if (daysUntil > 1) continue;
-      const time = session.at.length > 10 ? session.at.slice(11, 16) : '';
+      const time = sessionTime(session.at, session.endTime);
       const place = sessionPlace(course, session);
       const where = place ? `\n📍 ${place}，記得預留交通時間` : (isOnsite(session) ? '\n📍 實體課，記得預留交通時間' : '');
       messages.push({

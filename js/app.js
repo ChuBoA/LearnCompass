@@ -585,7 +585,7 @@ function renderHero() {
   const x = alerts.expiring[0];
   if (s) {
     next = `<small>下一站・${s.daysUntil === 0 ? '今天' : s.daysUntil === 1 ? '明天' : `${s.daysUntil} 天後`}</small>
-      <strong>${esc(s.course.name)}</strong><span>${icon('cal')}${formatSession(s.session.at)} ${esc(s.session.label)}</span>${isOnsite(s.session) ? `<small class="hero-place">${placeText(s.course, s.session)}</small>` : ''}`;
+      <strong>${esc(s.course.name)}</strong><span>${icon('cal')}${formatSession(s.session.at, s.session.endTime)} ${esc(s.session.label)}</span>${isOnsite(s.session) ? `<small class="hero-place">${placeText(s.course, s.session)}</small>` : ''}`;
   } else if (x) {
     next = `<small>記得看完・剩 ${x.daysLeft} 天</small><strong>${esc(x.course.name)}</strong><span>${icon('clock')}${fmtDate(x.course.accessUntil)} 到期</span>`;
   } else {
@@ -754,7 +754,7 @@ function courseCard(c, today, noteCount = 0) {
     </div>
     <h3>${esc(c.name)}</h3>
     ${c.note ? `<p class="note" title="點一下展開">${linkify(c.note)}</p>` : ''}
-    ${next ? `<p class="next-session ${isOnsite(next) ? 'onsite' : ''}">${icon('cal')}<span>下次上課 <b>${formatSession(next.at)}</b> ${esc(next.label)}${isOnsite(next) ? `<small class="ns-place">${placeText(c, next)}</small>` : ''}</span>${sessionActions(c, next, 'ns-link')}</p>` : ''}
+    ${next ? `<p class="next-session ${isOnsite(next) ? 'onsite' : ''}">${icon('cal')}<span>下次上課 <b>${formatSession(next.at, next.endTime)}</b> ${esc(next.label)}${isOnsite(next) ? `<small class="ns-place">${placeText(c, next)}</small>` : ''}</span>${sessionActions(c, next, 'ns-link')}</p>` : ''}
     <div class="meta">
       <span>${icon('user')}${esc(c.teacher || '—')}</span>
       <span>${icon('globe')}${esc(c.platform || '—')}</span>
@@ -1373,7 +1373,7 @@ function renderAlerts(alerts) {
       <h2>${icon('cal')}上完課了嗎？ <small>無回放課・記錄出席，學習能量會自動更新</small></h2>
       <ul class="charge-pending">${attendance.map(({ course, session, daysAgo }) => `
         <li>
-          <span class="cp-main"><strong>${esc(course.name)}</strong><small>${daysAgo === 1 ? '昨天' : `${daysAgo} 天前`}・${formatSession(session.at)}${session.label ? `・${esc(session.label)}` : ''}</small></span>
+          <span class="cp-main"><strong>${esc(course.name)}</strong><small>${daysAgo === 1 ? '昨天' : `${daysAgo} 天前`}・${formatSession(session.at, session.endTime)}${session.label ? `・${esc(session.label)}` : ''}</small></span>
           <button type="button" class="btn ghost small" data-action="attend" data-id="${esc(course.id)}" data-at="${esc(session.at)}" data-value="no">✗ 缺席</button>
           <button type="button" class="btn primary small" data-action="attend" data-id="${esc(course.id)}" data-at="${esc(session.at)}" data-value="yes">✓ 有出席</button>
         </li>`).join('')}</ul>
@@ -1391,7 +1391,7 @@ function renderAlerts(alerts) {
     <div class="panel">
       <h2>${icon('cal')}即將上課 <small>未來 14 天</small></h2>
       ${sessions.length ? `<ul class="alert-list">${sessions.map(({ course, session, daysUntil }) =>
-        alertItem(course, `<span class="when ${daysUntil <= 1 ? 'danger' : ''}">${dayText(daysUntil)}</span><small>${formatSession(session.at)}</small>`,
+        alertItem(course, `<span class="when ${daysUntil <= 1 ? 'danger' : ''}">${dayText(daysUntil)}</span><small>${formatSession(session.at, session.endTime)}</small>`,
           `${session.label ? `・${esc(session.label)}` : ''}${isOnsite(session) ? `<br>${placeText(course, session)}` : ''}`, session)).join('')}</ul>`
         : '<p class="muted-text">近期沒有直播或實體課。可在課程的「編輯」中新增上課場次。</p>'}
     </div>
@@ -1722,6 +1722,7 @@ function addSessionRow(session, focus = false) {
   const onsite = session.mode === 'onsite';
   row.innerHTML = `
     <input type="datetime-local" class="session-at" value="${esc(session.at.length === 10 ? session.at + 'T00:00' : session.at)}" aria-label="上課時間">
+    <label class="session-end-wrap"><span>到</span><input type="time" class="session-end" value="${esc(session.endTime || '')}" aria-label="下課時間（選填）" title="下課時間（選填）"></label>
     <input type="text" class="session-label" value="${esc(session.label)}" placeholder="說明（例如：第一週）" aria-label="場次說明">
     <button type="button" class="btn plain icon-only" data-remove aria-label="移除場次">${icon('x')}</button>
     <div class="session-where">
@@ -1899,7 +1900,7 @@ async function submitEditor(e) {
     const place = mode === 'onsite' && val('.session-place') !== form.location.value.trim() ? val('.session-place') : '';
     const att = val('.session-att');
     return {
-      at: val('.session-at'), label: val('.session-label'), link: mode === 'online' ? sessionLink(val('.session-link')) : '', mode, place,
+      at: val('.session-at'), endTime: val('.session-end'), label: val('.session-label'), link: mode === 'online' ? sessionLink(val('.session-link')) : '', mode, place,
       attended: att === 'yes' ? true : att === 'no' ? false : null
     };
   }).filter(s => s.at).sort((a, b) => a.at.localeCompare(b.at));
