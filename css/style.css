@@ -881,3 +881,94 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .fb-title .i { width: 16px; height: 16px; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .folder-icon { background: hsl(var(--h) 30% 24%); } }
 :root[data-theme="dark"] .folder-icon { background: hsl(var(--h) 30% 24%); }
+
+/* ---------- 介面整理：狀態、課程卡片與操作層次 ---------- */
+.badge.good { background: color-mix(in srgb, var(--sage) 14%, transparent); color: var(--sage); }
+.badge.muted { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
+.badge.sub { background: color-mix(in srgb, var(--sky) 14%, transparent); color: var(--sky); }
+.badge.pass, .badge.preorder { background: color-mix(in srgb, var(--honey) 19%, transparent); color: color-mix(in srgb, var(--honey) 35%, var(--ink)); }
+.badge.preorder.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.badge.noreplay { background: color-mix(in srgb, var(--sky) 12%, transparent); color: var(--sky); }
+
+.card { gap: 10px; padding: 20px; }
+.card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.card-heading > .pill { overflow: hidden; text-overflow: ellipsis; }
+.card-signals { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px; }
+.card h3 { margin: 0; font-size: 19px; line-height: 1.4; letter-spacing: 0; }
+.card .note { margin-top: -2px; }
+.card .next-session { margin: 2px 0; }
+.card .meta { margin-top: 0; padding-top: 2px; font-size: 13px; }
+.card .price-row { margin-top: 2px; padding: 9px 0; border-top: 1px solid var(--line); border-bottom: 0; }
+.card .price-row strong { font-size: 18px; }
+.card.expired { opacity: 1; background: var(--surface); }
+.card.done { border-left: 3px solid var(--sage); }
+.card.preorder { border: 1px solid var(--line); border-left: 3px dashed var(--honey); }
+.card .energy input { background-image: linear-gradient(90deg, var(--sky), var(--sage)); }
+.card .energy output { color: var(--sage); }
+.card .energy-bar { background: linear-gradient(90deg, var(--sky), var(--sage)) 0 0 / var(--p) 100% no-repeat, var(--surface-2); }
+.card-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 4px; align-items: center; }
+.card-actions > .btn.dark, .card-actions > .btn.dark.disabled { min-width: 0; width: 100%; }
+.card-actions > .btn.dark { gap: 6px; padding: 0 12px; font-size: 14px; }
+.card-action-tools { display: flex; align-items: center; gap: 6px; }
+.card-action-tools .btn.icon-only, .card-action-tools .notes-btn { width: 44px; min-width: 44px; min-height: 44px; padding: 0; }
+.card-action-tools .notes-btn b { font-size: 11px; }
+.card-action-tools .btn.plain { color: var(--muted); }
+.card-action-tools .btn.plain:hover { color: var(--danger); }
+.card.pinned { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), var(--shadow); }
+.card.pinned .pin-btn[aria-pressed="true"] { box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* 首頁把接下來的安排當成第一個行動提示 */
+.hero-task-label { display: inline-flex !important; align-items: center; gap: 6px; color: var(--accent) !important; font-weight: 700; letter-spacing: .02em; }
+.hero-task-label .i { width: 14px; height: 14px; }
+.tile-next-wrap > .tile-next { border-left: 3px solid var(--accent-2); }
+.tile-next strong { line-height: 1.4; }
+.tile-next span { line-height: 1.45; }
+
+/* 編輯課程：依填寫順序分組，保留所有原有欄位 */
+#editor .dlg-body { display: block; padding: 6px 24px 20px; }
+.editor-section { padding: 17px 0 20px; border-bottom: 1px solid var(--line); }
+.editor-section:last-child { border-bottom: 0; }
+.editor-section-head { display: flex; align-items: center; gap: 11px; margin: 0 0 14px; }
+.editor-section-index { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .04em; }
+.editor-section-head h3 { margin: 0; font-size: 15px; line-height: 1.35; }
+.editor-section-head p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.editor-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 13px 14px; min-width: 0; }
+.editor-fields > * { min-width: 0; }
+.editor-fields > .field.full { grid-column: 1 / -1; }
+.editor-fields .check-field { margin-top: 2px; }
+#editor .dlg-foot { padding: 12px 24px; background: color-mix(in srgb, var(--surface) 94%, var(--bg)); }
+
+/* 筆記資料夾：篇數清楚、最近更新作為次要資訊 */
+.folder-card { position: relative; overflow: hidden; background: linear-gradient(110deg, hsl(var(--h) 70% 98%), var(--surface) 72%); }
+.folder-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: hsl(var(--h) 48% 66%); opacity: .7; }
+.folder-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.folder-title-row strong { flex: 1; min-width: 0; }
+.folder-count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 99px; background: hsl(var(--h) 70% 94%); color: hsl(var(--h) 40% 38%); font-size: 11px; font-variant-numeric: tabular-nums; }
+.folder-main small { gap: 5px; }
+.folder-main small > .i { color: var(--muted); }
+.folder-pin { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); font-weight: 600; }
+.folder-pin .i { width: 12px; height: 12px; fill: currentColor; }
+.folder-latest { margin-top: 2px; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .folder-card { background: linear-gradient(110deg, hsl(var(--h) 24% 20%), var(--surface) 78%); }
+  :root:not([data-theme="light"]) .folder-count { background: hsl(var(--h) 28% 27%); color: hsl(var(--h) 35% 82%); }
+}
+:root[data-theme="dark"] .folder-card { background: linear-gradient(110deg, hsl(var(--h) 24% 20%), var(--surface) 78%); }
+:root[data-theme="dark"] .folder-count { background: hsl(var(--h) 28% 27%); color: hsl(var(--h) 35% 82%); }
+
+@media (max-width: 720px) {
+  #editor .dlg-body { padding: 4px 16px 18px; }
+  .editor-section { padding: 15px 0 17px; }
+  .editor-fields { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .editor-fields > .field.full { grid-column: 1; }
+  #editor .dlg-foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .card { padding: 17px; gap: 9px; }
+  .card h3 { font-size: 18px; }
+  .card-actions { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+  .card-actions > .btn.dark { padding: 0 10px; font-size: 14px; }
+  .card-action-tools { gap: 4px; }
+  .card-action-tools .btn.icon-only, .card-action-tools .notes-btn { width: 42px; min-width: 42px; min-height: 44px; }
+  .folder-card { padding: 14px; gap: 11px; }
+  .folder-icon { width: 46px; height: 46px; }
+}
