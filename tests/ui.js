@@ -4,7 +4,7 @@ import { equal } from './logic.js';
 const wait = (ms = 60) => new Promise(r => setTimeout(r, ms));
 const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
-async function openApp(width, data) {
+export async function openApp(width, data) {
   const frame = document.createElement('iframe');
   frame.style.cssText = `width:${width}px;height:800px;border:0;position:absolute;left:-9999px;top:0`;
   document.body.append(frame);
@@ -92,6 +92,36 @@ export const uiTests = [
     await app.click('.tabs [data-tab="subs"]');
     for (const v of [105, 310]) { const row = app.$('[data-charge]'); row.querySelector('input').value = v; row.querySelector('button').click(); await wait(150); }
     equal(app.get('lc.subs')[0].charges.map(c => c.twd).sort(), [105, 310]);
+  })],
+  ['卡片：沒填的老師平台不顯示、補上連結會停在連結欄位', () => withApp(1000, {}, async app => {
+    equal(app.$$('.card').filter(c => c.querySelector('.meta')).map(c => c.dataset.id), ['a']);
+    await app.click('[data-action="add-link"][data-id="a"]');
+    equal([app.$('#editor').open, app.w.document.activeElement.name], [true, 'link']);
+    await app.set(app.w.document.activeElement, 'https://example.com/'); app.$('#editor-form').requestSubmit(); await wait(150);
+    equal(!!app.$('.card[data-id="a"] a[href="https://example.com/"]'), true);
+  })],
+  ['卡片：同一排的金額、能量、按鈕對齊', () => withApp(1280, { 'lc.subs': [makeSub([{ start: day(-40) }])] }, async app => {
+    const rows = {};
+    for (const c of app.$$('.card')) (rows[Math.round(c.getBoundingClientRect().top)] ||= []).push(c);
+    for (const row of Object.values(rows)) for (const s of ['.price-row', '.energy', '.card-actions']) {
+      const tops = row.map(c => c.querySelector(s).getBoundingClientRect().top);
+      if (Math.max(...tops) - Math.min(...tops) > 2) throw new Error(`${s} 高低差 ${Math.max(...tops) - Math.min(...tops)}px（${row.map(c => c.dataset.id)}）`);
+    }
+  })],
+  ['卡片：「⋯」一次只開一個、不超出畫面、刪除要確認', () => withApp(360, {}, async app => {
+    app.$('.card[data-id="a"] .card-menu summary').click(); await wait(); app.$('.card[data-id="b"] .card-menu summary').click(); await wait();
+    equal(app.$$('.card-menu[open]').map(m => m.closest('.card').dataset.id), ['b']);
+    const r = app.$('.card-menu[open] .card-menu-list').getBoundingClientRect(); equal(r.left >= 0 && r.right <= 360, true, '選單位置');
+    let asked = 0; app.w.confirm = () => { asked++; return false; };
+    await app.click('.card-menu[open] [data-action="delete"]'); equal([asked, app.get('lc.courses').length], [1, courses.length]);
+    app.w.confirm = () => true; await app.click('.card[data-id="b"] [data-action="delete"]'); await wait(150);
+    equal(app.get('lc.courses').some(c => c.id === 'b'), false);
+  })],
+  ['資料夾：只露出最新兩篇，打開後全部都在', () => withApp(360, { 'lc.notes': [1, 2, 3].map(i => ({ id: 'n' + i, courseId: 'a', title: '很長的筆記標題'.repeat(8) + i, html: '<p>x</p>', tags: [], createdAt: day(-i) + 'T00:00:00Z', updatedAt: day(-i) + 'T00:00:00Z' })) }, async app => {
+    await app.click('.tabs [data-tab="notes"]');
+    equal(app.$$('.folder-paper > span').map(s => s.textContent.at(-1)), ['1', '2']);
+    equal(app.w.document.documentElement.scrollWidth, 360); equal(app.$('.folder-card').scrollWidth <= app.$('.folder-card').clientWidth, true, '資料夾寬度');
+    await app.click('[data-action="open-folder"]'); equal(app.$$('.note-card').length, 3);
   })],
   ['課程：打開再儲存，資料不變', () => withApp(1000, { 'lc.subs': [makeSub([{ start: day(-40) }])] }, async app => {
     for (const c of courses) {

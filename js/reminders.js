@@ -117,6 +117,14 @@ export function upcomingSessions(course, today) {
     .sort((a, b) => a.at.localeCompare(b.at));
 }
 
+// 30 天內到期、還沒學完的課：每天大約要學幾 %（含今天）；不適用時為 null
+export function dailyPace(course, today) {
+  const left = daysLeft(course, today);
+  const rest = 100 - (course.energy || 0);
+  if (!isSelfPaced(course) || passNotStarted(course, today) || left === null || left < 0 || left > 30 || rest <= 0) return null;
+  return { left, rest, perDay: Math.ceil(rest / (left + 1)) };
+}
+
 export function idleDays(course, today) {
   // 從「可以開始學」的那天算：募資課的上架日、期限方案的開始日（比購買日晚的話）
   const start = [course.purchaseDate, course.launchDate, course.payType === 'pass' ? course.passStart : '']

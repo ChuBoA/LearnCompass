@@ -4,7 +4,7 @@ import {
   DEFAULT_SETTINGS, computeAlerts, courseStatus, daysLeft, upcomingSessions,
   formatSession, taipeiToday, idleDays, dayDiff,
   TRAVEL_MODES, isOnsite, sessionPlace, mapsDirUrl, mapsSearchUrl,
-  attendanceOf, noReplayEnded, isSelfPaced, passProgress
+  attendanceOf, noReplayEnded, isSelfPaced, passProgress, dailyPace
 } from './reminders.js';
 import {
   AUTO_LOCK_CHOICES, lockSettings, needsUnlock, markUnlocked, markLocked, watchVisibility,
@@ -326,7 +326,9 @@ function bindEvents() {
   document.addEventListener('click', async e => {
     const el = e.target.closest('[data-action]');
     if (!el) {
-      if (!e.target.closest('.menu')) $$('details.menu[open]').forEach(d => d.open = false);
+      // 點到別的地方，或打開另一個選單時，收起其他選單
+      const menu = e.target.closest('details.menu');
+      $$('details.menu[open]').forEach(d => { if (d !== menu) d.open = false; });
       return;
     }
     const { action, id } = el.dataset;
@@ -340,6 +342,13 @@ function bindEvents() {
       case 'record-charge': recordCharge(el); break;
       case 'confirm-resume': confirmResume(id); break;
       case 'edit': openEditor(id); break;
+      case 'add-link': {
+        openEditor(id);
+        const input = $('#editor-form').link;
+        input.focus();
+        input.scrollIntoView({ block: 'center' });
+        break;
+      }
       case 'delete': deleteCourse(id); break;
       case 'go': break;
       case 'import': $('#file-import').click(); break;
@@ -732,10 +741,17 @@ function passLine(c, today) {
   return `<div class="pass-line ${today > p.end ? 'ended' : ''}" style="--p:${pct}%"><span>${text}<small>${perDay.replace(/^・/, '')}</small></span><i></i></div>`;
 }
 
+// 快到期的課：把剩下的份量換算成每天要學多少
+function paceText(c, today) {
+  const p = dailyPace(c, today);
+  if (!p) return '';
+  return p.left === 0 ? `今天到期，還有 ${p.rest}% 沒學` : `每天約學 ${p.perDay}%，到期前可以學完`;
+}
+
 // 學習能量：募資中鎖住、無回放課顯示出席，其他可以拉
 function energyBlock(c, today) {
   if (c.preorder) {
-    return `<div class="energy locked" style="--p:0%"><span>學習能量</span><output>—</output><i class="energy-bar"></i><small>上架後才能開始累積</small></div>`;
+    return `<div class="energy locked" style="--p:0%"><span>學習能量</span><output>—</output><i class="energy-bar"></i><small class="energy-note">上架後才能開始累積</small></div>`;
   }
   if (c.noReplay) {
     const a = attendanceOf(c);
@@ -743,11 +759,12 @@ function energyBlock(c, today) {
     const text = !a.total ? '還沒有上課場次'
       : ended ? (a.absent ? `已結訓・出席 ${a.attended}／${a.total} 堂，缺席 ${a.absent} 堂` : `已結訓・全勤 ${a.total} 堂 🎉`)
       : `已上 ${a.attended}／${a.total} 堂`;
-    return `<div class="energy locked" style="--p:${c.energy}%"><span>出席率</span><output>${c.energy}%</output><i class="energy-bar"></i><small>${text}</small></div>`;
+    return `<div class="energy locked" style="--p:${c.energy}%"><span>出席率</span><output>${c.energy}%</output><i class="energy-bar"></i><small class="energy-note">${text}</small></div>`;
   }
   return `<label class="energy" style="--p:${c.energy}%">
       <span>學習能量</span><output>${c.energy}%</output>
       <input type="range" min="0" max="100" step="1" value="${c.energy}" aria-label="《${esc(c.name)}》學習能量">
+      <small class="energy-note">${paceText(c, today)}</small>
     </label>`;
 }
 
@@ -767,19 +784,24 @@ function courseCard(c, today, noteCount = 0) {
     <h3>${esc(c.name)}</h3>
     ${c.note ? `<p class="note" title="點一下展開">${linkify(c.note)}</p>` : ''}
     ${next ? `<p class="next-session ${isOnsite(next) ? 'onsite' : ''}">${icon('cal')}<span>下次上課 <b>${formatSession(next.at, next.endTime)}</b> ${esc(next.label)}${isOnsite(next) ? `<small class="ns-place">${placeText(c, next)}</small>` : ''}</span>${sessionActions(c, next, 'ns-link')}</p>` : ''}
-    <div class="meta">
-      <span>${icon('user')}${esc(c.teacher || '—')}</span>
-      <span>${icon('globe')}${esc(c.platform || '—')}</span>
-    </div>
-    ${priceRow(c)}
+    <div class="card-foot">
+    ${c.teacher || c.platform ? `<div class="meta">
+      ${c.teacher ? `<span>${icon('user')}${esc(c.teacher)}</span>` : ''}
+      ${c.platform ? `<span>${icon('globe')}${esc(c.platform)}</span>` : ''}
+    </div>` : ''}
     ${passLine(c, today)}
+    ${priceRow(c)}
     ${energyBlock(c, today)}
     <div class="card-actions">
       ${link ? `<a class="btn dark" data-action="go" href="${esc(link)}" target="_blank" rel="noopener">前往課程${icon('arrow')}</a>`
-             : `<span class="btn dark disabled">尚無連結</span>`}
+             : `<button class="btn add-link" type="button" data-action="add-link" data-id="${esc(c.id)}">${icon('plus')}補上<span class="wide-only">課程</span>連結</button>`}
       <button class="btn soft notes-btn ${noteCount ? 'has' : ''}" type="button" data-action="course-notes" data-id="${esc(c.id)}" aria-label="筆記 ${noteCount} 篇" title="筆記">${icon('note')}${noteCount ? `<b>${noteCount}</b>` : ''}</button>
       <button class="btn soft icon-only" type="button" data-action="edit" data-id="${esc(c.id)}" aria-label="編輯">${icon('edit')}</button>
-      <button class="btn plain icon-only" type="button" data-action="delete" data-id="${esc(c.id)}" aria-label="刪除">${icon('trash')}</button>
+      <details class="menu card-menu">
+        <summary class="btn plain icon-only" aria-label="更多" title="更多">${icon('dots')}</summary>
+        <div class="card-menu-list"><button type="button" data-action="delete" data-id="${esc(c.id)}">${icon('trash')}刪除課程</button></div>
+      </details>
+    </div>
     </div>
   </article>`;
 }
@@ -853,17 +875,15 @@ function folderCard(f) {
   const name = f.course ? f.course.name : '隨手記';
   const emoji = f.course ? emojiOf(f.course.category) : '📝';
   const h = hueOf(f.course?.category || '筆記');
-  const latest = [...f.notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const latest = [...f.notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 2);
   const cover = f.notes.flatMap(n => n.attachments).find(a => a.kind === 'image' && a.thumb);
   return `
   <button type="button" class="folder-card ${f.pinned ? 'pinned' : ''}" data-action="open-folder" data-id="${esc(f.id)}" style="--h:${h}">
-    <span class="folder-icon" aria-hidden="true">📁<i>${emoji}</i></span>
-    <span class="folder-main">
-      <strong>${esc(name)}</strong>
-      <small>${f.notes.length} 篇・${relTime(f.latest)} 更新${f.pinned ? `・${icon('pin')}置頂` : ''}</small>
-      ${latest ? `<span class="folder-latest">最新：${esc(latest.title || '無標題筆記')}</span>` : ''}
+    <span class="folder-tab">${emoji} ${esc(f.course ? f.course.category || '未分類' : '筆記')}${f.pinned ? icon('pin') : ''}</span>
+    <span class="folder-body">
+      <span class="folder-head"><strong>${esc(name)}</strong><small>${f.notes.length} 篇</small>${cover ? `<img class="folder-cover" src="${cover.thumb}" alt="" loading="lazy">` : ''}</span>
+      ${latest.map(n => `<span class="folder-paper"><span>${esc(n.title || '無標題筆記')}</span><small>${relTime(n.updatedAt)}</small></span>`).join('')}
     </span>
-    ${cover ? `<img class="folder-cover" src="${cover.thumb}" alt="" loading="lazy">` : ''}
   </button>`;
 }
 

@@ -863,24 +863,10 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 
 /* 筆記資料夾 */
 .note-grid.folders { columns: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-.folder-card { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform .15s, box-shadow .15s; }
-.folder-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
-.folder-card:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
-.folder-card.pinned { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent), var(--shadow); }
-.folder-icon { position: relative; flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; font-size: 30px; background: hsl(var(--h) 70% 92%); }
-.folder-icon i { position: absolute; right: -4px; bottom: -4px; font-style: normal; font-size: 16px; }
-.folder-main { display: grid; gap: 3px; min-width: 0; flex: 1; }
-.folder-main strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-main small { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
-.folder-main small .i { width: 12px; height: 12px; }
-.folder-latest { font-size: 12.5px; color: var(--ink); opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-cover { flex: none; width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
 .folder-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; }
 .fb-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 700; font-size: 16px; overflow-wrap: anywhere; }
 .fb-title small { font-weight: 400; color: var(--muted); font-size: 13px; }
 .fb-title .i { width: 16px; height: 16px; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .folder-icon { background: hsl(var(--h) 30% 24%); } }
-:root[data-theme="dark"] .folder-icon { background: hsl(var(--h) 30% 24%); }
 
 /* 平板直向：六個分頁要放得下，不把右上角按鈕擠出畫面 */
 @media (min-width: 721px) and (max-width: 860px) { .tabs { gap: 0; } .tabs button { padding: 9px 6px; font-size: 13px; } }
@@ -889,3 +875,37 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .field.pay-sub { grid-template-columns: minmax(0, 1fr); }
 .sub-link-row { flex-wrap: wrap; min-width: 0; }
 .sub-link-row select { flex: 1 1 160px; width: 100%; max-width: 100%; }
+
+/* 課程卡片：同一排的金額、能量、按鈕對齊底部 */
+.card-foot { display: flex; flex-direction: column; gap: 12px; margin-top: auto; }
+.card-foot .meta { margin-top: 0; }
+.energy .energy-note { grid-column: 1 / -1; min-height: 18px; margin-top: -4px; font-size: 12px; line-height: 18px; color: color-mix(in srgb, var(--muted) 60%, var(--ink)); }
+.btn.add-link { flex: 1; min-width: 0; padding: 0 10px; border: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-soft); color: color-mix(in srgb, var(--accent) 50%, var(--ink)); box-shadow: none; white-space: nowrap; }
+.card-menu { position: relative; flex: none; }
+.card-menu summary { list-style: none; cursor: pointer; color: color-mix(in srgb, var(--muted) 50%, var(--ink)); }
+.card-menu[open] summary { background: var(--surface-2); }
+.card-menu summary::-webkit-details-marker { display: none; }
+.card-menu-list { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-lift); }
+.card-menu-list button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--danger); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
+.card-menu-list button:hover, .card-menu-list button:focus-visible { background: var(--surface-2); }
+.card-menu-list .i { width: 16px; height: 16px; }
+.btn.add-link { gap: 4px; }
+.btn.add-link .wide-only { margin: 0 -4px; }
+@media (max-width: 720px) { .energy .energy-note:empty { display: none; } }
+@media (max-width: 380px) { .btn.add-link .wide-only { display: none; } }
+
+/* 筆記資料夾：標籤頁加兩張露出的筆記 */
+.folder-card { --tint: hsl(var(--h) var(--pill-s) var(--pill-l)); display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 20px; transition: transform .15s; }
+.folder-card:hover { transform: translateY(-2px); }
+.folder-card:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+.folder-tab { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; max-width: 70%; margin-left: 14px; padding: 5px 14px 4px; border-radius: 12px 12px 0 0; background: var(--tint); color: hsl(var(--h) 45% var(--pill-text-l)); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.folder-tab .i { width: 13px; height: 13px; margin-left: 4px; color: var(--accent); }
+.folder-body { flex: 1; width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; border-radius: 18px; background: color-mix(in srgb, var(--tint) 45%, var(--surface)); border: 1px solid var(--tint); box-shadow: var(--shadow); }
+.folder-card:hover .folder-body { box-shadow: var(--shadow-lift); }
+.folder-card.pinned .folder-body { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.folder-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.folder-head strong { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-head small, .folder-paper small { flex: none; font-size: 12px; color: color-mix(in srgb, var(--muted) 60%, var(--ink)); }
+.folder-cover { flex: none; width: 32px; height: 32px; border-radius: 9px; object-fit: cover; }
+.folder-paper { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 7px 12px; border-radius: 10px; background: var(--surface); font-size: 13px; }
+.folder-paper span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

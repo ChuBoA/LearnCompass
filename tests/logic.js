@@ -80,6 +80,12 @@ export const tests = [
     const base = { purchaseDate: '2026-01-01' };
     equal(R.computeAlerts([{ preorder: true }, { noReplay: true }].map(x => C.normalizeCourse({ name: 'x', ...base, ...x })), R.DEFAULT_SETTINGS, at(TODAY)).stale.length, 0);
   }],
+  ['快到期的課：每天要學幾 %', () => {
+    const p = o => R.dailyPace(C.normalizeCourse({ name: 'x', purchaseDate: '2026-01-01', ...o }), TODAY)?.perDay ?? null;
+    equal([p({ energy: 45, accessUntil: '2026-12-04' }), p({ energy: 70, accessUntil: TODAY }), p({ energy: 99, accessUntil: '2026-12-30' })], [11, 30, 1]);
+    equal([p({}), p({ accessUntil: '2026-12-31' }), p({ accessUntil: '2026-11-29' }), p({ energy: 100, accessUntil: '2026-12-04' }), p({ accessUntil: '2026-12-04', preorder: true }),
+      p({ accessUntil: '2026-12-04', noReplay: true }), p({ payType: 'pass', passStart: '2026-12-02', passLen: 3, accessUntil: '2026-12-04' })], Array(7).fill(null));
+  }],
   ['實體課推播：含時段與地點', () => {
     const c = C.normalizeCourse({ name: 'x', location: '台北', sessions: [{ at: '2026-12-01T19:00', endTime: '21:00', mode: 'onsite' }] });
     equal(R.computePushMessages([c], { ...R.DEFAULT_SETTINGS, staleDigestWeekday: 0 }, at(TODAY)).map(m => m.body), ['《x》19:00–21:00\n📍 台北，記得預留交通時間']);
