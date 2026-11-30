@@ -2,6 +2,8 @@
 import * as S from '../js/subs.js';
 import * as C from '../js/csv.js';
 import * as R from '../js/reminders.js';
+import * as T from '../js/today.js';
+import { shouldSend, tooEarly } from '../scripts/push-guard.mjs';
 
 export function equal(actual, expected, what = '') {
   const a = JSON.stringify(actual);
@@ -85,6 +87,43 @@ export const tests = [
     equal([p({ energy: 45, accessUntil: '2026-12-04' }), p({ energy: 70, accessUntil: TODAY }), p({ energy: 99, accessUntil: '2026-12-30' })], [11, 30, 1]);
     equal([p({}), p({ accessUntil: '2026-12-31' }), p({ accessUntil: '2026-11-29' }), p({ energy: 100, accessUntil: '2026-12-04' }), p({ accessUntil: '2026-12-04', preorder: true }),
       p({ accessUntil: '2026-12-04', noReplay: true }), p({ payType: 'pass', passStart: '2026-12-02', passLen: 3, accessUntil: '2026-12-04' })], Array(7).fill(null));
+  }],
+  ['本週學習：週一到週日、出席、跨午夜與未來日', () => {
+    const on = (cs, now) => T.studyWeek(cs.map(c => C.normalizeCourse({ name: 'x', ...c })), new Date(now)).map(d => `${d.label}${d.on ? '*' : ''}${d.today ? '!' : ''}`).join('');
+    const c = { studyDays: ['2026-11-29', '2026-11-30', '2026-12-02', '2026-12-04'] };
+    equal(on([c], '2026-11-30T03:00:00Z'), '一*!二三四五六日');
+    equal(on([c], '2026-12-06T03:00:00Z'), '一*二三*四五*六日!');
+    equal(on([c], '2026-11-29T15:59:00Z'), '一二三四五六日*!');
+    equal(on([c], '2026-11-29T16:00:00Z'), '一*!二三四五六日');
+    equal(on([{ noReplay: true, lastStudiedAt: '2026-12-03T03:00:00Z', sessions: [{ at: '2026-12-01T19:00', attended: true }, { at: '2026-12-02T19:00', attended: false }] }], '2026-12-04T03:00:00Z'), '一二*三四五!六日');
+    equal(on([{ lastStudiedAt: '2026-12-01T16:30:00Z' }], '2026-12-04T03:00:00Z'), '一二三*四五!六日');
+  }],
+  ['學習紀錄：重複不重覆記、舊的最後學習日不會消失、存檔保留', () => {
+    const c = T.withStudy(T.withStudy(C.normalizeCourse({ name: 'x', lastStudiedAt: '2026-11-25T03:00:00Z' }), at(TODAY)), at(TODAY, 5));
+    equal(C.normalizeCourse(JSON.parse(JSON.stringify(c))).studyDays, ['2026-11-25', TODAY]);
+    equal(C.normalizeCourse({ name: 'x', studyDays: ['bad', null, '2026-01-01', '2026-01-01'] }).studyDays, ['2026-01-01']);
+  }],
+  ['補記出席：算在上課那天', () => {
+    const c = C.normalizeCourse({ name: 'x', noReplay: true, sessions: [{ at: '2026-11-25T19:00' }] });
+    const on = T.withAttendance(c, '2026-11-25T19:00', true);
+    equal([...T.studyDates(on)], ['2026-11-25']); equal(on.lastStudiedAt, '2026-11-25T11:00:00.000Z');
+    equal([...T.studyDates(T.withAttendance(on, '2026-11-25T19:00', false))], []);
+  }],
+  ['今日三件事：急的先、最多三件、下課就移除', () => {
+    const cs = [{ id: 'far', name: 'far', sessions: [{ at: '2026-12-08T19:00' }] }, { id: 's', name: 's', sessions: [{ at: '2026-11-30T14:00', endTime: '16:00' }] },
+      { id: 'e', name: 'e', accessUntil: '2026-12-05' }, { id: 'n', name: 'n', noReplay: true, sessions: [{ at: '2026-11-28T10:00' }] }, { id: 'p', name: 'p', preorder: true, launchDate: '2026-11-20', accessUntil: '2026-12-01' }].map(C.normalizeCourse);
+    const subs = [sub({ start: '2026-11-01' }, { id: 'u', name: 'u' })];
+    const ids = (c, sb, now) => { const r = T.todayItems(c, sb, R.DEFAULT_SETTINGS, new Date(now)); return [r.items.map(x => `${x.kind}:${(x.course || x.sub).id}`).join(), r.more]; };
+    equal(ids(cs, subs, '2026-11-30T03:00:00Z'), ['session:s,attendance:n,launch:p', 2]);
+    equal(ids(cs, subs, '2026-11-30T07:59:00Z')[0].includes('session:s'), true);
+    equal(ids(cs, subs, '2026-11-30T08:00:00Z'), ['attendance:n,launch:p,charge:u', 1]);
+    equal(ids([cs[0], cs[2]], [], '2026-11-30T03:00:00Z'), ['expiring:e,session:far', 0]);
+    equal(ids([], [], '2026-11-30T03:00:00Z'), ['', 0]);
+  }],
+  ['一天只推播一次', () => {
+    const now = 1e12, s = (date, status, min) => shouldSend({ date, status, at: now - min * 60000 }, TODAY, now);
+    equal([shouldSend(undefined, TODAY, now), s('2026-11-29', 'done', 600), s(TODAY, 'done', 600), s(TODAY, 'sending', 5), s(TODAY, 'sending', 30)], [true, true, false, false, true]);
+    equal([tooEarly('schedule', new Date('2026-11-29T17:00:00Z')), tooEarly('schedule', new Date('2026-11-29T23:00:00Z')), tooEarly('workflow_dispatch', new Date('2026-11-29T17:00:00Z')), tooEarly('schedule', new Date('2026-11-30T09:00:00Z'))], [true, false, false, false]);
   }],
   ['實體課推播：含時段與地點', () => {
     const c = C.normalizeCourse({ name: 'x', location: '台北', sessions: [{ at: '2026-12-01T19:00', endTime: '21:00', mode: 'onsite' }] });

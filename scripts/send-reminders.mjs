@@ -4,6 +4,7 @@
 import admin from 'firebase-admin';
 import { computePushMessages, DEFAULT_SETTINGS, taipeiToday } from '../js/reminders.js';
 import { computeSubPushMessages, normalizeSub } from '../js/subs.js';
+import { shouldSend, tooEarly } from './push-guard.mjs';
 
 if (!process.env.FIREBASE_SERVICE_ACCOUNT) {
   console.error('缺少 FIREBASE_SERVICE_ACCOUNT，請在 GitHub 的 Settings > Secrets and variables > Actions 新增。');
@@ -41,16 +42,38 @@ async function send(tokens, message) {
   return { sent: res.successCount, dead };
 }
 
+// 先佔住今天的額度再發，兩個排程同時執行也不會重複
+async function claim(ref, today) {
+  return db.runTransaction(async tx => {
+    if (!shouldSend((await tx.get(ref)).data(), today)) return false;
+    tx.set(ref, { date: today, status: 'sending', at: Date.now() });
+    return true;
+  });
+}
+
+if (!testMode && tooEarly(process.env.GITHUB_EVENT_NAME)) {
+  console.log('排程延遲到早上 7 點以前，這次不發，等早上再發。');
+  process.exit(0);
+}
+
 let total = 0;
+let failed = 0;
+const today = taipeiToday();
+
 const users = await db.collection('users').listDocuments();
 console.log(`今天（台灣）${taipeiToday()}，共 ${users.length} 位使用者`);
 
-for (const userRef of users) {
+async function remind(userRef) {
   const [userSnap, courseSnap, tokenSnap, subSnap] = await Promise.all([
     userRef.get(), userRef.collection('courses').get(), userRef.collection('tokens').get(), userRef.collection('subs').get()
   ]);
   let tokens = tokenSnap.docs.map(d => d.data().token).filter(Boolean);
-  if (!tokens.length) continue;
+  if (!tokens.length) return;
+  const stateRef = userRef.collection('meta').doc('push');
+  if (!testMode && !(await claim(stateRef, today))) {
+    console.log(`使用者 ${userRef.id.slice(0, 6)}…：今天已經發過，略過`);
+    return;
+  }
 
   const settings = { ...DEFAULT_SETTINGS, ...(userSnap.data()?.settings || {}) };
   const messages = testMode
@@ -61,14 +84,27 @@ for (const userRef of users) {
       ];
   console.log(`使用者 ${userRef.id.slice(0, 6)}…：${tokens.length} 台裝置、${messages.length} 則通知`);
 
+  let sentHere = 0;
   for (const message of messages) {
     if (!tokens.length) break;
     const { sent, dead } = await send(tokens, message);
     total += sent;
+    sentHere += sent;
     for (const t of dead) await userRef.collection('tokens').doc(t).delete();
     tokens = tokens.filter(t => !dead.includes(t));
     console.log(`  ・${message.title}（送達 ${sent}）`);
   }
+  // 有通知卻一則都沒送出：不記成完成，讓備援排程再試
+  if (messages.length && !sentHere) throw new Error('通知都沒有送達');
+  if (!testMode) await stateRef.set({ date: today, status: 'done', at: Date.now() });
+}
+
+for (const userRef of users) {
+  try { await remind(userRef); } catch (e) {
+    failed++;
+    console.error(`使用者 ${userRef.id.slice(0, 6)}… 推播失敗：${e.message}`);
+  }
 }
 
 console.log(`完成，共送出 ${total} 則`);
+if (failed) process.exitCode = 1;

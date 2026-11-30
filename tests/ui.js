@@ -123,6 +123,22 @@ export const uiTests = [
     equal(app.w.document.documentElement.scrollWidth, 360); equal(app.$('.folder-card').scrollWidth <= app.$('.folder-card').clientWidth, true, '資料夾寬度');
     await app.click('[data-action="open-folder"]'); equal(app.$$('.note-card').length, 3);
   })],
+  ['首頁羅盤：調高能量點亮今天、調低不記、三件事不超過三列', () => withApp(1000, {}, async app => {
+    equal(app.$$('.week-dots .on').length <= 1, true); equal(app.$$('.today-list li').length <= 3, true);
+    const slide = async v => { const el = app.$('.card[data-id="a"] .energy input'); el.value = v; el.dispatchEvent(new app.w.Event('change', { bubbles: true })); await wait(150); };
+    const days = () => app.get('lc.courses').find(c => c.id === 'a').studyDays;
+    await slide(40); equal(days(), []);
+    await slide(50); await slide(60); equal(days().length, 1);
+    equal([!!app.$('.week-dots .now.on'), !!app.$('.compass path.now.on')], [true, true]);
+  })],
+  ['首頁羅盤：每一列都能按', () => withApp(1000, { 'lc.subs': [makeSub([{ start: day(-28) }])] }, async app => {
+    const n = app.$$('.today-main').length;
+    for (let i = 0; i < n; i++) {
+      await app.click('.tabs [data-tab="courses"]'); app.$$('.today-main')[i].click(); await wait();
+      if (!app.$('#editor').open && !app.$('#sub-editor').open && app.$('#view-alerts').hidden) throw new Error(`第 ${i + 1} 列沒有反應`);
+      app.$('#editor').close(); app.$('#sub-editor').close();
+    }
+  })],
   ['課程：打開再儲存，資料不變', () => withApp(1000, { 'lc.subs': [makeSub([{ start: day(-40) }])] }, async app => {
     for (const c of courses) {
       const once = async () => { await app.click(`[data-action="edit"][data-id="${c.id}"]`); app.$('#editor-form').requestSubmit(); await wait(150); const { updatedAt, ...o } = app.get('lc.courses').find(x => x.id === c.id); return o; };

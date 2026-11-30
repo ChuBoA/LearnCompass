@@ -2,13 +2,17 @@ name: 每日學習提醒
 
 on:
   schedule:
-    - cron: '0 0 * * *'   # 每天 UTC 00:00 = 台灣早上 08:00（GitHub 排程可能延遲數分鐘）
+    - cron: '17 0 * * *'  # 備援：台灣早上 08:17（GitHub 排程常延遲數小時；準時靠 Apps Script，見 SETUP.md 第 10 步）
   workflow_dispatch:
     inputs:
       test:
         description: '送一則測試通知給所有裝置'
         type: boolean
         default: false
+
+concurrency:
+  group: daily-push
+  cancel-in-progress: false
 
 jobs:
   remind:

@@ -180,6 +180,8 @@ export function normalizeCourse(c) {
     subId: String(c.subId || ''),
     // 釘選：課程列表一律排在最前面
     pinned: c.pinned === true,
+    // 有學習的日子（YYYY-MM-DD），首頁本週紀錄用
+    studyDays: [...new Set((Array.isArray(c.studyDays) ? c.studyDays : []).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(-800),
     sessions,
     lastStudiedAt: c.lastStudiedAt || null,
     createdAt: c.createdAt || now,
@@ -281,6 +283,7 @@ export function mergeImport(existing, incoming) {
       payType: old.payType === 'sub' ? 'sub' : ('payType' in c ? c.payType : old.payType),
       subId: old.subId,
       pinned: old.pinned,
+      studyDays: old.studyDays,
       price: old.payType === 'sub' ? old.price : c.price,
       accessUntil: old.payType === 'sub' ? old.accessUntil : c.accessUntil,
       passStart: 'passStart' in c ? c.passStart : old.passStart,

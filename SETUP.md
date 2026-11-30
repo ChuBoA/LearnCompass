@@ -161,6 +161,35 @@ GitHub 上的 repository →「Actions」→ 左側「每日學習提醒」→ �
 
 ---
 
+## 第 10 步：讓推播準時（建議）
+
+GitHub 的排程常延遲好幾個小時。這一步用**自己的 Google 帳號**，每天早上 7:45 左右（前後約 15 分鐘）叫 GitHub 立刻執行推播；原本的排程留作備援，同一天不會重複通知。
+
+### 10-1 建立 GitHub 金鑰
+
+1. 打開 <https://github.com/settings/personal-access-tokens/new>（Fine-grained token）。
+2. Token name：`learncompass-push`；Expiration：建議 1 年。
+3. Repository access 選 **Only select repositories** → 只選 `LearnCompass`。
+4. Permissions → Repository permissions → **Actions** 設成 **Read and write**，其他都不要加（Metadata 會自動加上）。
+5. 按 Generate token 並複製。**不要貼到聊天、程式碼或這個專案裡。**
+
+### 10-2 放進 Apps Script
+
+1. 打開 <https://script.google.com> → 新專案，命名「學習羅盤推播」。
+2. 把 `tools/push-trigger.gs` 的內容全部貼上，取代原本的程式，儲存。
+3. 左邊「專案設定」→「指令碼屬性」→ 新增：屬性 `GITHUB_TOKEN`，值貼上金鑰，儲存。
+   這個專案不要分享給別人，有編輯權限的人看得到金鑰。
+
+### 10-3 測試並啟用
+
+1. 回到編輯器，上方函式選 `triggerPush` → 執行。第一次會要求授權（連線到外部服務、管理排程），這是你自己的程式。
+2. 執行記錄出現「已通知 GitHub 執行推播」，並在 GitHub 的 Actions 看到「每日學習提醒」開始執行，就是成功。
+3. 函式改選 `setupDailyTrigger` → 執行一次，建立每天的排程。
+
+- **這次測試就算今天的推播**，當天不會再發第二次。
+- **金鑰過期：** 失敗時 Google 會寄信給你；重新建立金鑰，換掉 `GITHUB_TOKEN` 就好。
+- **不想用了：** 在 Apps Script 的「觸發條件」刪除排程，並在 GitHub 刪除金鑰。
+
 ## 提醒規則
 
 都可以在 APP 的「設定」頁調整：

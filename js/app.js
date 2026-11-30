@@ -4,7 +4,7 @@ import {
   DEFAULT_SETTINGS, computeAlerts, courseStatus, daysLeft, upcomingSessions,
   formatSession, taipeiToday, idleDays, dayDiff,
   TRAVEL_MODES, isOnsite, sessionPlace, mapsDirUrl, mapsSearchUrl,
-  attendanceOf, noReplayEnded, isSelfPaced, passProgress, dailyPace
+  attendanceOf, noReplayEnded, isSelfPaced, passProgress, dailyPace, sessionTime
 } from './reminders.js';
 import {
   AUTO_LOCK_CHOICES, lockSettings, needsUnlock, markUnlocked, markLocked, watchVisibility,
@@ -18,6 +18,7 @@ import {
   extSpans, addCycles, chargeId, actualCount
 } from './subs.js';
 import { fetchTwdRates, RATE_REFRESH_MS } from './rates.js';
+import { withStudy, withAttendance, studyWeek, todayItems } from './today.js';
 import {
   MAX_FILE_BYTES, MAX_ATTACHMENTS, NeedAuthError, driveConfigured, driveConnected, driveTokenExpiry,
   setDriveAccount, preloadDrive, connectDrive, disconnectDrive, processQueue, prepareImage,
@@ -400,7 +401,7 @@ function bindEvents() {
     if (!course) return;
     const energy = Number(e.target.value);
     const now = new Date().toISOString();
-    await saveCourse({ ...course, energy, lastStudiedAt: energy > course.energy ? now : course.lastStudiedAt, updatedAt: now });
+    await saveCourse({ ...(energy > course.energy ? withStudy(course) : course), energy, updatedAt: now });
     if (energy === 100 && course.energy < 100) toast(`🎉 恭喜完成《${course.name}》！`);
   });
   $('#grid').addEventListener('click', e => {
@@ -578,6 +579,55 @@ function energyRing(percent) {
   </svg>`;
 }
 
+// 今天的羅盤：外圈七格是本週（有學習的亮起來），指針指向今天
+function compassSvg(week) {
+  const r = 40, gap = 5, len = 360 / 7;
+  const pt = deg => `${(50 + r * Math.sin(deg * Math.PI / 180)).toFixed(2)} ${(50 - r * Math.cos(deg * Math.PI / 180)).toFixed(2)}`;
+  const at = week.findIndex(d => d.today);
+  return `<svg class="compass" viewBox="0 0 100 100" aria-hidden="true">
+    ${week.map((d, i) => `<path class="${d.on ? 'on' : ''} ${d.today ? 'now' : ''}" d="M${pt(i * len + gap / 2)}A${r} ${r} 0 0 1 ${pt((i + 1) * len - gap / 2)}"/>`).join('')}
+    <g transform="rotate(${((at + .5) * len).toFixed(1)} 50 50)"><path class="needle-n" d="M50 22 57 50H43Z"/><path class="needle-s" d="M50 78 57 50H43Z"/></g><circle cx="50" cy="50" r="3.5"/>
+  </svg>`;
+}
+
+function todayRow(x, today) {
+  const when = d => (d === 0 ? '今天' : d === 1 ? '明天' : `${d} 天後`);
+  const row = (ic, title, sub, action, id, btn, hot) => `<li class="${hot ? 'hot' : ''}">
+    ${icon(ic)}<button type="button" class="today-main" data-action="${action}" ${id ? `data-id="${esc(id)}"` : 'data-tab="alerts"'}><strong>${esc(title)}</strong><small>${sub}</small></button>${btn}</li>`;
+  const c = x.course;
+  const soft = (label, action, attrs) => `<button type="button" class="btn soft small" data-action="${action}" ${attrs}>${label}</button>`;
+  if (x.kind === 'session') {
+    const time = sessionTime(x.session.at, x.session.endTime);
+    const place = isOnsite(x.session) ? `・${placeText(c, x.session)}` : '';
+    return row(isOnsite(x.session) ? 'place' : 'cal', c.name, `${when(x.days)} ${time || '上課'}${x.session.label ? `・${esc(x.session.label)}` : ''}${place}`, 'edit', c.id, sessionActions(c, x.session, 'btn dark small'), x.days === 0);
+  }
+  if (x.kind === 'charge') return row('card', x.sub.name, `${when(x.days)}扣款・約 ${money(chargeTwd(x.sub, subRates()))}`, 'edit-sub', x.sub.id, soft('查看', 'edit-sub', `data-id="${esc(x.sub.id)}"`), x.days === 0);
+  if (x.kind === 'expiring') {
+    const link = safeUrl(c.link);
+    return row('clock', c.name, `${x.days === 0 ? '今天到期' : `剩 ${x.days} 天`}${dailyPace(c, today) ? `・${x.days === 0 ? `還有 ${100 - c.energy}% 沒學` : `每天約學 ${dailyPace(c, today).perDay}%`}` : ''}`, 'edit', c.id,
+      link ? `<a class="btn dark small" data-action="go" href="${esc(link)}" target="_blank" rel="noopener">繼續學</a>` : soft('查看', 'edit', `data-id="${esc(c.id)}"`), x.days <= 3);
+  }
+  if (x.kind === 'attendance') return row('cal', c.name, `${formatSession(x.session.at)}・上完課了嗎？`, 'tab', '', soft('記錄', 'tab', 'data-tab="alerts"'));
+  if (x.kind === 'launch') return row('bell', c.name, '募資課程該上架了', 'tab', '', soft('確認', 'tab', 'data-tab="alerts"'));
+  return row('repeat', x.sub.name, '預計恢復日到了', 'edit-sub', x.sub.id, soft('查看', 'edit-sub', `data-id="${esc(x.sub.id)}"`));
+}
+
+function todayPanel(today) {
+  if (!state.courses.length && !state.subs.length) return '';
+  const week = studyWeek(state.courses);
+  const { items, more } = todayItems(state.courses, state.subs, state.settings);
+  const days = week.filter(d => d.on).length;
+  return `<section class="today-panel" aria-label="今天的羅盤">
+    <div class="today-week">
+      ${compassSvg(week)}
+      <div><h2>今天的羅盤</h2><p>本週學習 <b>${days}</b> 天</p>
+        <ol class="week-dots">${week.map(d => `<li class="${d.on ? 'on' : ''} ${d.today ? 'now' : ''}" aria-label="星期${d.label}${d.on ? '，有學習' : ''}${d.today ? '，今天' : ''}">${d.label}</li>`).join('')}</ol></div>
+    </div>
+    ${items.length ? `<ul class="today-list">${items.map(x => todayRow(x, today)).join('')}</ul>` : `<p class="today-empty">${icon('heart')}近期沒有急事，挑一門喜歡的課，繼續前進吧</p>`}
+    ${more ? `<button type="button" class="today-more" data-action="tab" data-tab="alerts">還有 ${more} 件要留意${icon('arrow')}</button>` : ''}
+  </section>`;
+}
+
 function renderHero() {
   const list = state.courses;
   const total = sum(list, c => c.price);
@@ -587,21 +637,8 @@ function renderHero() {
   const avg = learnable.length ? Math.round(sum(learnable, c => c.energy) / learnable.length) : 0;
   const today = taipeiToday();
   const done = list.filter(c => courseStatus(c, today) === 'done').length;
-  const alerts = computeAlerts(list, state.settings);
   const [hello, emoji] = greeting();
   const dateText = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date());
-
-  let next;
-  const s = alerts.sessions[0];
-  const x = alerts.expiring[0];
-  if (s) {
-    next = `<small>下一站・${s.daysUntil === 0 ? '今天' : s.daysUntil === 1 ? '明天' : `${s.daysUntil} 天後`}</small>
-      <strong>${esc(s.course.name)}</strong><span>${icon('cal')}${formatSession(s.session.at, s.session.endTime)} ${esc(s.session.label)}</span>${isOnsite(s.session) ? `<small class="hero-place">${placeText(s.course, s.session)}</small>` : ''}`;
-  } else if (x) {
-    next = `<small>記得看完・剩 ${x.daysLeft} 天</small><strong>${esc(x.course.name)}</strong><span>${icon('clock')}${fmtDate(x.course.accessUntil)} 到期</span>`;
-  } else {
-    next = `<small>下一站</small><strong>近期沒有行程</strong><span>${icon('heart')}挑一門喜歡的課，繼續前進吧</span>`;
-  }
 
   $('#hero').innerHTML = `
     <div class="greeting">
@@ -619,11 +656,8 @@ function renderHero() {
         <div class="ring-wrap">${energyRing(avg)}<b>${avg}<em>%</em></b></div>
         <div><small>平均學習能量</small><span>已完成 ${done} 門</span></div>
       </div>
-      <div class="tile-next-wrap">
-        <button type="button" class="tile-next" data-action="tab" data-tab="alerts">${next}</button>
-        ${s ? sessionActions(s.course, s.session, 'btn dark small hero-link') : ''}
-      </div>
-    </div>`;
+    </div>
+    ${todayPanel(today)}`;
 }
 
 function uniqueValues(key, defaults = []) {
@@ -1113,9 +1147,8 @@ function touchCourseStudied(courseId) {
   const course = courseById(courseId);
   if (!course) return;
   const today = taipeiToday();
-  if (course.lastStudiedAt && taipeiToday(new Date(course.lastStudiedAt)) === today) return;
-  const now = new Date().toISOString();
-  saveCourse({ ...course, lastStudiedAt: now, updatedAt: now });
+  if ((course.studyDays || []).includes(today)) return;
+  saveCourse({ ...withStudy(course), updatedAt: new Date().toISOString() });
 }
 
 function closeNote() {
@@ -1449,9 +1482,7 @@ async function markLaunched(id) {
 async function markAttendance(id, at, attended) {
   const course = state.courses.find(c => c.id === id);
   if (!course) return;
-  const now = new Date().toISOString();
-  const sessions = course.sessions.map(s => (s.at === at ? { ...s, attended } : s));
-  await saveCourse({ ...course, sessions, lastStudiedAt: attended ? now : course.lastStudiedAt, updatedAt: now });
+  await saveCourse({ ...withAttendance(course, at, attended), updatedAt: new Date().toISOString() });
   toast(attended ? '已記錄出席 ✓' : '已記錄缺席');
 }
 
@@ -1674,7 +1705,7 @@ function renderSettings() {
     <div class="panel">
       <h2>${icon('bell')}推播通知</h2>
       ${isIos() && !isStandalone() ? '<p class="warn-text">iPhone 必須先「加入主畫面」，並從主畫面打開後才能開啟推播（需要 iOS 16.4 以上）。</p>' : ''}
-      <p>每天早上 8 點（台灣時間）檢查一次，有需要才會通知：</p>
+      <p>每天檢查一次，有需要才會通知（完成 SETUP.md 第 10 步後，約在早上 7:45）：</p>
       <div class="row wrap">
         <button class="btn primary" type="button" data-action="enable-push" ${cloud ? '' : 'disabled'}>${icon('bell')}${pushOn ? '重新註冊這台裝置' : '在這台裝置開啟推播'}</button>
         <button class="btn ghost" type="button" data-action="test-notify">送一則測試通知</button>
@@ -2012,11 +2043,11 @@ async function submitEditor(e) {
     passLen: form.payType.value === 'pass' ? form.passLen.value : 0,
     passUnit: form.passUnit.value,
     subId: form.payType.value === 'sub' ? form.subId.value : '',
-    sessions, updatedAt: now,
-    lastStudiedAt: old && energy > old.energy ? now : old?.lastStudiedAt || null
+    sessions, updatedAt: now
   };
   $('#editor').close();
-  await saveCourse(course);
+  // 手動調高學習能量算一次學習；無回放課的能量來自出席，不算在今天
+  await saveCourse(old && energy > old.energy && !course.noReplay ? withStudy(course) : course);
   toast(old ? '已更新' : '已新增課程 🌱');
 }
 
