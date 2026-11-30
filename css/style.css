@@ -972,3 +972,22 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
   .folder-card { padding: 14px; gap: 11px; }
   .folder-icon { width: 46px; height: 46px; }
 }
+
+/* 小字對比：原色混入內文色（淺色變深、深色變亮），對比至少 4.5 */
+.card .badge { color: color-mix(in srgb, var(--muted) 65%, var(--ink)); }
+.card .badge.good { color: color-mix(in srgb, var(--sage) 50%, var(--ink)); }
+.card .badge.sub, .card .badge.noreplay { color: color-mix(in srgb, var(--sky) 55%, var(--ink)); }
+.card .badge.warn, .card .badge.preorder.warn { color: color-mix(in srgb, var(--warn) 55%, var(--ink)); }
+.card .badge.danger { color: color-mix(in srgb, var(--danger) 70%, var(--ink)); }
+.card .badge.pass, .card .badge.preorder:not(.warn) { color: color-mix(in srgb, var(--honey) 35%, var(--ink)); }
+.card .energy output, .card.done .energy output::after, .card .energy.locked:not([style*="--p:0%"]) output { color: color-mix(in srgb, var(--sage) 55%, var(--ink)); }
+.editor-section-index { color: color-mix(in srgb, var(--accent) 55%, var(--ink)); }
+.editor-section-head p { color: color-mix(in srgb, var(--muted) 65%, var(--ink)); }
+.hero-task-label { color: color-mix(in srgb, var(--accent) 55%, var(--ink)) !important; }
+.folder-count { color: hsl(var(--h) 45% 26%); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .folder-count { color: hsl(var(--h) 35% 82%); } }
+
+/* 訂閱制：選單可縮小、按鈕可換行，不撐開編輯視窗 */
+.field.pay-sub { grid-template-columns: minmax(0, 1fr); }
+.sub-link-row { flex-wrap: wrap; min-width: 0; }
+.sub-link-row select { flex: 1 1 160px; width: 100%; max-width: 100%; }
