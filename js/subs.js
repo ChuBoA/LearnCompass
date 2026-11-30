@@ -150,13 +150,18 @@ export function validatePeriods(periods) {
 
 function normalizeCharges(list) {
   if (!Array.isArray(list)) return [];
-  const byDate = new Map();
+  // key：'' 自動扣款、'buy' 當天第 1 筆疊加下訂、'buy2' 第 2 筆…（同一天可能有好幾筆付款）
+  const byKey = new Map();
   for (const c of list) {
     const twd = money2(c?.twd);
-    if (isDate(c?.date) && twd > 0) byDate.set(c.date, { date: c.date, twd });
+    const key = /^buy\d*$/.test(c?.key || '') ? c.key : '';
+    if (isDate(c?.date) && twd > 0) byKey.set(chargeId({ date: c.date, key }), { date: c.date, key, twd });
   }
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-240);
+  return [...byKey.values()].sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key)).slice(-240);
 }
+
+// 一筆付款的識別：日期＋key
+export const chargeId = c => `${c.date}|${c.key || ''}`;
 
 const monthsPerCharge = sub => (sub.cycle === 'year' ? 12 : 1) * (sub.every || 1);
 const lastPeriod = sub => sub.periods[sub.periods.length - 1];
@@ -272,9 +277,14 @@ export const estimateTwd = (sub, rates, period = lastPeriod(sub)) =>
 // 目前這段填過的實際金額（換方案、漲價前的不算；疊加下訂那筆金額不固定，也不算）
 const currentActuals = sub => {
   const cur = lastPeriod(sub);
+  const list = (sub.charges || []).filter(c => c.date >= cur.start && !c.key);
   const buys = new Set((cur.ext || []).filter(e => e.type === 'buy').map(e => e.date));
-  return (sub.charges || []).filter(c => c.date >= cur.start && !buys.has(c.date));
+  if (!list.some(c => buys.has(c.date))) return list;
+  // 舊紀錄沒有 key：那天沒有自動扣款的話，就是加購的金額
+  const auto = new Set(periodCharges(sub, cur, list[list.length - 1].date));
+  return list.filter(c => !buys.has(c.date) || auto.has(c.date));
 };
+export const actualCount = sub => currentActuals(sub).length;
 
 // 預估下一期：目前這段填過實際金額就用最近 3 次的平均，否則用估算
 export function chargeTwd(sub, rates) {
@@ -292,18 +302,36 @@ export function monthlyTwd(sub, rates) {
 // 到今天為止的每一筆付款（跨所有期間，含疊加下訂）：有實際金額用實際，沒有用估算
 // kind：'charge' 自動扣款、'buy' 疊加下訂
 export function chargeHistory(sub, today = taipeiToday(), rates) {
-  const actual = new Map((sub.charges || []).map(c => [c.date, c.twd]));
+  const actual = new Map((sub.charges || []).map(c => [chargeId(c), c]));
+  const used = new Set();
   const list = [];
   sub.periods.forEach((p, i) => {
     const est = estimateTwd(sub, rates, p);
     const rate = toTwd(1, p.currency, rates) * (1 + (p.feePct || 0) / 100);
-    const add = (date, kind, estimate) => list.push({ date, period: i, kind, estimate, actual: actual.has(date) ? actual.get(date) : null });
+    const add = (date, kind, estimate) => list.push({ date, period: i, kind, estimate, key: '', actual: null });
     for (const date of periodCharges(sub, p, today)) add(date, 'charge', est);
     for (const e of p.ext || []) {
       if (e.type === 'buy' && e.date <= today && e.amount > 0) add(e.date, 'buy', e.amount * rate);
     }
   });
-  return list.sort((a, b) => a.date.localeCompare(b.date));
+  list.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'buy') - (b.kind === 'buy'));
+  // 配對實際金額：每筆紀錄只用一次。stored = 用到哪一筆紀錄的 key（存檔時用來取代）
+  const count = new Map();
+  for (const h of list) {
+    if (h.kind === 'buy') {
+      const n = (count.get(h.date) || 0) + 1;
+      count.set(h.date, n);
+      h.key = n === 1 ? 'buy' : `buy${n}`;
+    }
+    // 舊紀錄沒有 key：當天沒有自動扣款時，算在第一筆加購
+    const hit = actual.get(chargeId(h)) || (h.key === 'buy' && !used.has(chargeId({ date: h.date })) ? actual.get(chargeId({ date: h.date })) : null);
+    if (!hit) { if (!h.key) used.add(chargeId(h)); continue; }
+    used.add(chargeId(hit));
+    if (!h.key) used.add(chargeId(h));
+    h.actual = hit.twd;
+    h.stored = hit.key || '';
+  }
+  return list;
 }
 
 export const paidCount = (sub, today = taipeiToday()) => chargeHistory(sub, today).length;

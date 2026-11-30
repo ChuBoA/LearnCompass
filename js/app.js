@@ -15,7 +15,7 @@ import {
   CURRENCIES, SUB_CATEGORIES, normalizeSub, isActive, nextCharge, paidCount, rateOf, toTwd, monthlyTwd,
   cycleLabel, priceText, computeSubAlerts, estimateTwd, chargeTwd, usesActual, chargeHistory, paidSummary, defaultFeePct,
   subStatus, isPaused, periodStats, computeResumeAlerts, validatePeriods, accessEnd, willRenew, isEnding,
-  extSpans, addCycles
+  extSpans, addCycles, chargeId, actualCount
 } from './subs.js';
 import { fetchTwdRates, RATE_REFRESH_MS } from './rates.js';
 import {
@@ -2067,7 +2067,8 @@ async function recordCharge(button) {
   const twd = Number(row.querySelector('input').value);
   if (!sub) return;
   if (!(twd > 0)) { toast('請輸入帳單上的新台幣金額'); row.querySelector('input').focus(); return; }
-  const charges = [...sub.charges.filter(c => c.date !== row.dataset.date), { date: row.dataset.date, twd }];
+  const rec = { date: row.dataset.date, key: row.dataset.key, twd };
+  const charges = [...sub.charges.filter(c => chargeId(c) !== chargeId(rec)), rec];
   await saveSubQuiet({ ...sub, charges }, `已記錄 ${sub.name} ${fmtDate(row.dataset.date)} 實際扣款 ${money(twd)}`);
 }
 
@@ -2229,7 +2230,7 @@ function renderSubs() {
     ${pending.length ? `<div class="panel pending-panel">
       <h2>${icon('edit')}最近扣款，填上實際金額 <small>選填・照信用卡帳單（含手續費）</small></h2>
       <ul class="charge-pending">${pending.map(p => `
-        <li data-charge data-id="${esc(p.sub.id)}" data-date="${p.date}">
+        <li data-charge data-id="${esc(p.sub.id)}" data-date="${p.date}" data-key="${p.key}">
           <span class="cp-main"><strong>${esc(p.sub.name)}</strong><small>${fmtDate(p.date)} ${p.kind === 'buy' ? '疊加下訂' : '扣款'}・估算 ${money(p.estimate)}</small></span>
           <label class="cp-input"><span>NT$</span><input type="number" min="0" step="1" inputmode="decimal" placeholder="${Math.round(p.estimate)}" aria-label="${esc(p.sub.name)} 實際扣款金額"></label>
           <button type="button" class="btn primary small" data-action="record-charge">記錄</button>
@@ -2360,7 +2361,9 @@ function bindSubEditor() {
     collectPeriods();
     const i = Number(btn.dataset.premove);
     if (state.subPeriods.length <= 1 || !confirm(`刪除第 ${i + 1} 段期間？`)) return;
+    settlePricing();
     state.subPeriods.splice(i, 1);
+    adoptLastPricing();
     refreshPeriodsUi();
   });
   form.addEventListener('submit', submitSubEditor);
@@ -2371,6 +2374,23 @@ function bindSubEditor() {
 function mainPricing() {
   const form = $('#sub-form');
   return { currency: form.currency.value, feePct: form.feePct.value };
+}
+// 某一段的幣別與手續費：own = 跟目前這段不同的舊期間，保留自己的；其他跟著上方欄位
+const periodPricing = p => (p.own ? { currency: p.currency, feePct: p.feePct } : mainPricing());
+// 把上方欄位的值寫進各段（增刪期間之前先固定下來）
+function settlePricing() {
+  const shared = mainPricing();
+  if (shared.feePct === '') shared.feePct = defaultFeePct(shared.currency);
+  for (const p of state.subPeriods) if (!p.own) Object.assign(p, shared);
+}
+// 上方欄位改成顯示最後一段，並重新判斷哪些段要保留自己的
+function adoptLastPricing() {
+  const form = $('#sub-form');
+  const last = state.subPeriods[state.subPeriods.length - 1];
+  form.currency.value = last.currency;
+  form.currency.dataset.prev = last.currency;
+  form.feePct.value = last.feePct;
+  for (const p of state.subPeriods) p.own = p.currency !== last.currency || Number(p.feePct) !== Number(last.feePct);
 }
 const lastPrice = () => state.subPeriods[state.subPeriods.length - 1]?.price ?? '';
 
@@ -2414,7 +2434,7 @@ function extNoteText(pi, ei) {
 }
 
 function extRowHtml(p, pi, e, ei) {
-  const sym = (CURRENCIES[$('#sub-form').currency.value] || CURRENCIES.TWD).symbol;
+  const sym = (CURRENCIES[periodPricing(p).currency] || CURRENCIES.TWD).symbol;
   const gift = e.type === 'gift';
   return `<li class="ext-row ${gift ? 'gift' : 'buy'}" data-ei="${ei}">
     <div class="er-head"><b>${gift ? '🎁 序號贈送' : '➕ 疊加下訂'}</b>
@@ -2453,8 +2473,7 @@ function addExt(type) {
 }
 
 function draftPeriods() {
-  const shared = mainPricing();
-  return state.subPeriods.map(p => ({ ...p, ...shared }));
+  return state.subPeriods.map(p => ({ ...p, ...periodPricing(p) }));
 }
 
 function refreshPeriodsUi() {
@@ -2468,8 +2487,8 @@ function renderPeriods() {
   const list = state.subPeriods;
   const many = list.length > 1;
   $('#sub-periods-hint').textContent = many ? '每段各自從開始日推算扣款日，金額也各自填（漲價、換方案時不同）' : '第一次扣款日：免費試用請填試用結束、開始扣款那天';
-  const sym = (CURRENCIES[$('#sub-form').currency.value] || CURRENCIES.TWD).symbol;
   box.innerHTML = list.map((p, i) => {
+    const sym = (CURRENCIES[periodPricing(p).currency] || CURRENCIES.TWD).symbol;
     const last = i === list.length - 1;
     const type = p.endType || 'active';
     return `<li class="period-row ${type}" data-pi="${i}">
@@ -2562,6 +2581,9 @@ function periodAction(kind) {
     if (last.end && start < last.end) start = last.end;
     last.resumeAt = '';
     // 新的一段預設沿用上一段的金額，可以直接改
+    // 舊的各段固定成原本的幣別，之後改上方欄位只影響新的一段
+    settlePricing();
+    for (const p of list) p.own = true;
     list.push({ start, end: '', endType: '', resumeAt: '', price: last.price, ...mainPricing() });
   }
   refreshPeriodsUi();
@@ -2617,9 +2639,11 @@ function subFromForm() {
 
 // 表單裡顯示的期數用輸入框的值；沒顯示的舊紀錄保留原值
 function chargesFromForm(old) {
-  const shown = new Map($$('#sub-charges [data-date]').map(li => [li.dataset.date, Number(li.querySelector('input').value) || 0]));
-  const kept = (old?.charges || []).filter(c => !shown.has(c.date));
-  return [...kept, ...[...shown].filter(([, twd]) => twd > 0).map(([date, twd]) => ({ date, twd }))];
+  const shown = $$('#sub-charges [data-date]').map(li => ({ date: li.dataset.date, key: li.dataset.key, stored: li.dataset.stored, twd: Number(li.querySelector('input').value) || 0 }));
+  // 這一列自己的紀錄、以及它原本讀到的舊紀錄（沒有 key 的），都由輸入框的值取代
+  const replaced = new Set(shown.flatMap(r => [chargeId(r), chargeId({ date: r.date, key: r.stored })]));
+  const kept = (old?.charges || []).filter(c => !replaced.has(chargeId(c)));
+  return [...kept, ...shown.filter(r => r.twd > 0).map(({ date, key, twd }) => ({ date, key, twd }))];
 }
 
 const formReady = () => String(lastPrice()) !== '' && state.subPeriods.some(p => p.start);
@@ -2627,14 +2651,16 @@ const formReady = () => String(lastPrice()) !== '' && state.subPeriods.some(p =>
 // 編輯視窗：列出最近 12 期，可以填實際扣款金額
 function renderChargeRows() {
   const box = $('#sub-charges');
-  const typed = new Map($$('#sub-charges [data-date]').map(li => [li.dataset.date, li.querySelector('input').value]));
+  const typed = new Map($$('#sub-charges [data-date]').map(li => [chargeId(li.dataset), li]));
   if (!formReady() || validatePeriods(draftPeriods())) { $('#sub-charges-field').hidden = true; box.innerHTML = ''; return; }
   const sub = subFromForm();
   const hist = chargeHistory(sub, taipeiToday(), subRates()).slice(-12).reverse();
   $('#sub-charges-field').hidden = !hist.length;
   box.innerHTML = hist.map(h => {
-    const value = typed.has(h.date) ? typed.get(h.date) : (h.actual ?? '');
-    return `<li data-date="${h.date}">
+    const prev = typed.get(chargeId(h));
+    const value = prev ? prev.querySelector('input').value : (h.actual ?? '');
+    const stored = prev ? prev.dataset.stored : (h.stored ?? h.key);
+    return `<li data-date="${h.date}" data-key="${h.key}" data-stored="${stored}">
       <span class="cl-date">${fmtDate(h.date)}${h.kind === 'buy' ? '<small>疊加下訂</small>' : sub.periods.length > 1 ? `<small>第 ${h.period + 1} 段</small>` : ''}</span>
       <span class="cl-est">估算 ${money(h.estimate)}</span>
       <label class="cp-input"><span>NT$</span><input type="number" min="0" step="1" inputmode="decimal" value="${esc(value)}" placeholder="實際金額" aria-label="${fmtDate(h.date)} 實際扣款"></label>
@@ -2658,7 +2684,7 @@ function updateSubPreview() {
   const parts = [];
   if (needsReconcile(sub)) {
     parts.push(usesActual(sub)
-      ? `每期約 ${money(chargeTwd(sub, rates))}（最近 ${Math.min(3, sub.charges.filter(c => c.date >= lastOf(sub).start).length)} 次實際平均）`
+      ? `每期約 ${money(chargeTwd(sub, rates))}（最近 ${Math.min(3, actualCount(sub))} 次實際平均）`
       : `每期估算 ${money(estimateTwd(sub, rates))}（${priceText(sub.price, sub.currency)} × 匯率 ${rateOf(sub.currency, rates)} × ${(1 + sub.feePct / 100).toFixed(3).replace(/0+$/, '')}）`);
   }
   const cur = lastOf(sub);
@@ -2699,6 +2725,7 @@ function openSubEditor(id) {
   state.subPeriods = sub
     ? sub.periods.map(p => ({ ...p }))
     : [{ start: taipeiToday(), end: '', endType: '', resumeAt: '', price: '', currency: 'TWD', feePct: 0 }];
+  adoptLastPricing();
   const used = state.subs.map(x => x.category).filter(Boolean);
   $('#dl-sub-category').innerHTML = [...new Set([...SUB_CATEGORIES, ...used])].map(v => `<option value="${esc(v)}">`).join('');
   $('#sub-title').textContent = sub ? '編輯訂閱' : '新增訂閱';

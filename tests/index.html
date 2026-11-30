@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>學習羅盤測試</title>
+<body style="font-family:sans-serif;padding:16px">
+<h1 id="sum">測試中…</h1>
+<ol id="out"></ol>
+<script type="module">
+  const out = document.querySelector('#out');
+  const sum = document.querySelector('#sum');
+  if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
+    sum.textContent = '測試只能在本機執行';
+  } else {
+    // 本機的 Service Worker 會給舊檔：先移除再重新載入，確保測到的是目前的程式
+    const regs = await navigator.serviceWorker.getRegistrations();
+    if (regs.length) {
+      for (const r of regs) await r.unregister();
+      for (const k of await caches.keys()) await caches.delete(k);
+      location.reload();
+      await new Promise(() => {});
+    }
+    const [{ tests }, { uiTests }] = await Promise.all([import('./logic.js'), import('./ui.js')]);
+    const failed = [];
+    for (const [name, fn] of [...tests, ...uiTests]) {
+      const li = document.createElement('li');
+      try { await fn(); li.textContent = '✅ ' + name; } catch (e) { failed.push(`${name}：${e.message}`); li.textContent = '❌ ' + failed.at(-1); }
+      out.append(li);
+    }
+    const n = tests.length + uiTests.length;
+    sum.textContent = failed.length ? `❌ ${n} 項中有 ${failed.length} 項失敗` : `✅ ${n} 項全部通過`;
+    window.testResult = { n, failed };
+  }
+</script>
+</body>
+</html>

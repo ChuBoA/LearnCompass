@@ -4,7 +4,8 @@
   "type": "module",
   "description": "學習羅盤 LearnCompass：每日推播提醒腳本（由 GitHub Actions 執行）",
   "scripts": {
-    "remind": "node scripts/send-reminders.mjs"
+    "remind": "node scripts/send-reminders.mjs",
+    "test": "node --test tests/logic.test.mjs"
   },
   "dependencies": {
     "firebase-admin": "^12.7.0"
