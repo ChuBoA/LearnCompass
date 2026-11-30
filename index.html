@@ -131,68 +131,41 @@
         <button type="button" class="btn quiet icon-only" data-close aria-label="關閉"><svg class="i"><use href="#i-x"/></svg></button>
       </header>
       <div class="dlg-body">
-        <section class="editor-section full">
-          <header class="editor-section-head"><span class="editor-section-index">01</span><div><h3>課程資料</h3><p>名稱、老師與分類</p></div></header>
-          <div class="editor-fields">
-            <label class="field full">課程名稱<input name="name" required></label>
-            <label class="field">老師<input name="teacher" list="dl-teacher"></label>
-            <label class="field">課程分類<input name="category" list="dl-category"></label>
-            <label class="field full">上課平台<input name="platform" list="dl-platform"></label>
-          </div>
-        </section>
-
-        <section class="editor-section full">
-          <header class="editor-section-head"><span class="editor-section-index">02</span><div><h3>購買與使用期限</h3><p>選擇付費方式，再填寫對應資訊</p></div></header>
-          <div class="editor-fields">
-            <label class="field full">付費方式
-              <select name="payType"><option value="once">🛒 單次購買</option><option value="pass">⏱ 買斷期限方案</option><option value="sub">🔁 訂閱制</option></select>
-            </label>
-            <label class="field pay-pass">方案開始日<small>預設購買日，也可以晚一點開通</small><input name="passStart" type="date"></label>
-            <label class="field pay-pass">方案期限
-              <span class="money-input"><input name="passLen" type="number" min="1" max="9999" step="1" inputmode="numeric" placeholder="例如 5"><select name="passUnit"><option value="day">天</option><option value="month">個月</option><option value="year">年</option></select></span>
-            </label>
-            <label class="field full pay-sub">連到哪一筆訂閱<small>一筆訂閱可以連多門課；金額與到期日會跟著訂閱自動更新</small>
-              <span class="sub-link-row"><select name="subId"></select><button type="button" class="btn ghost small" id="btn-new-sub">＋ 新增訂閱</button></span>
-            </label>
-            <label class="field">購買日期<input name="purchaseDate" type="date"></label>
-            <label class="field">購入金額（NT$）<small id="price-hint" hidden></small><input name="price" type="number" min="0" step="1" inputmode="numeric"></label>
-            <label class="field full">觀看權限到期日<small id="access-hint">沒有期限請留空</small><input name="accessUntil" type="date"></label>
-          </div>
-        </section>
-
-        <section class="editor-section full">
-          <header class="editor-section-head"><span class="editor-section-index">03</span><div><h3>上架與學習進度</h3><p>設定課程何時能開始學，以及學習進度如何計算</p></div></header>
-          <div class="editor-fields">
-            <label class="field">上架狀態
-              <select name="preorder"><option value="">✅ 已上架</option><option value="1">⏳ 募資中・未上架</option></select>
-            </label>
-            <label class="field" id="launch-field">預計上架日<small>選填・當天會推播提醒</small><input name="launchDate" type="date"></label>
-            <label class="field full check-field"><input type="checkbox" name="noReplay"><span>🎬 沒有回放影片<small>實體或直播課當天上完就看不到；學習能量會自動等於出席率，不會被催「久未學習」。有回放的話不用勾，照一般課程計算。</small></span></label>
-            <label class="field full">學習能量 <output id="energy-out">0%</output><small id="energy-hint" hidden></small><input name="energy" type="range" min="0" max="100" step="1"></label>
-          </div>
-        </section>
-
-        <section class="editor-section full">
-          <header class="editor-section-head"><span class="editor-section-index">04</span><div><h3>上課安排</h3><p>課程入口、上課地點與各場次時間</p></div></header>
-          <div class="editor-fields">
-            <label class="field full">快速傳送門（課程網址）<input name="link" type="url" inputmode="url" placeholder="https://"></label>
-            <label class="field full">上課地點<small>實體課的預設地點，每堂會自動沿用，也可以單獨改</small><input name="location" maxlength="200" placeholder="地址或地點名稱，例如：台北市信義區松仁路 100 號"></label>
-            <div class="field full">
-              <span>上課場次（直播、實體課）</span>
-              <div id="sessions" class="sessions"></div>
-              <button type="button" class="btn ghost small" id="btn-add-session"><svg class="i"><use href="#i-plus"/></svg>新增場次</button>
-            </div>
-            <div class="field full map-preview" id="map-preview" hidden>
-              <span>地圖預覽 <small id="map-preview-name"></small></span>
-              <iframe title="地圖預覽" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
-            </div>
-          </div>
-        </section>
-
-        <section class="editor-section full">
-          <header class="editor-section-head"><span class="editor-section-index">05</span><div><h3>備註</h3><p>補充課程相關資訊</p></div></header>
-          <div class="editor-fields"><label class="field full">課程備註<textarea name="note" rows="4"></textarea></label></div>
-        </section>
+        <label class="field full">課程名稱<input name="name" required></label>
+        <label class="field">老師<input name="teacher" list="dl-teacher"></label>
+        <label class="field">課程分類<input name="category" list="dl-category"></label>
+        <label class="field">上課平台<input name="platform" list="dl-platform"></label>
+        <label class="field">付費方式
+          <select name="payType"><option value="once">🛒 單次購買</option><option value="pass">⏱ 買斷期限方案</option><option value="sub">🔁 訂閱制</option></select>
+        </label>
+        <label class="field pay-pass">方案開始日<small>預設購買日，也可以晚一點開通</small><input name="passStart" type="date"></label>
+        <label class="field pay-pass">方案期限
+          <span class="money-input"><input name="passLen" type="number" min="1" max="9999" step="1" inputmode="numeric" placeholder="例如 5"><select name="passUnit"><option value="day">天</option><option value="month">個月</option><option value="year">年</option></select></span>
+        </label>
+        <label class="field full pay-sub">連到哪一筆訂閱<small>一筆訂閱可以連多門課；金額與到期日會跟著訂閱自動更新</small>
+          <span class="sub-link-row"><select name="subId"></select><button type="button" class="btn ghost small" id="btn-new-sub">＋ 新增訂閱</button></span>
+        </label>
+        <label class="field">購買日期<input name="purchaseDate" type="date"></label>
+        <label class="field">購入金額（NT$）<small id="price-hint" hidden></small><input name="price" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label class="field">觀看權限到期日<small id="access-hint">沒有期限請留空</small><input name="accessUntil" type="date"></label>
+        <label class="field">上架狀態
+          <select name="preorder"><option value="">✅ 已上架</option><option value="1">⏳ 募資中・未上架</option></select>
+        </label>
+        <label class="field" id="launch-field">預計上架日<small>選填・當天會推播提醒</small><input name="launchDate" type="date"></label>
+        <label class="field full check-field"><input type="checkbox" name="noReplay"><span>🎬 沒有回放影片<small>實體或直播課當天上完就看不到；學習能量會自動等於出席率，不會被催「久未學習」。有回放的話不用勾，照一般課程計算。</small></span></label>
+        <label class="field full">學習能量 <output id="energy-out">0%</output><small id="energy-hint" hidden></small><input name="energy" type="range" min="0" max="100" step="1"></label>
+        <label class="field full">快速傳送門（課程網址）<input name="link" type="url" inputmode="url" placeholder="https://"></label>
+        <label class="field full">上課地點<small>實體課的預設地點，每堂會自動沿用，也可以單獨改</small><input name="location" maxlength="200" placeholder="地址或地點名稱，例如：台北市信義區松仁路 100 號"></label>
+        <div class="field full">
+          <span>上課場次（直播、實體課）</span>
+          <div id="sessions" class="sessions"></div>
+          <button type="button" class="btn ghost small" id="btn-add-session"><svg class="i"><use href="#i-plus"/></svg>新增場次</button>
+        </div>
+        <div class="field full map-preview" id="map-preview" hidden>
+          <span>地圖預覽 <small id="map-preview-name"></small></span>
+          <iframe title="地圖預覽" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+        </div>
+        <label class="field full">備註<textarea name="note" rows="4"></textarea></label>
       </div>
       <footer class="dlg-foot">
         <button type="button" class="btn ghost" data-close>取消</button>
