@@ -881,3 +881,8 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .fb-title .i { width: 16px; height: 16px; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .folder-icon { background: hsl(var(--h) 30% 24%); } }
 :root[data-theme="dark"] .folder-icon { background: hsl(var(--h) 30% 24%); }
+
+/* 訂閱制：選單可縮小、按鈕可換行，不撐開編輯視窗 */
+.field.pay-sub { grid-template-columns: minmax(0, 1fr); }
+.sub-link-row { flex-wrap: wrap; min-width: 0; }
+.sub-link-row select { flex: 1 1 160px; width: 100%; max-width: 100%; }
