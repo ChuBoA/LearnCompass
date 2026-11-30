@@ -880,7 +880,6 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .card-foot { display: flex; flex-direction: column; gap: 12px; margin-top: auto; }
 .card-foot .meta { margin-top: 0; }
 .energy .energy-note { grid-column: 1 / -1; min-height: 18px; margin-top: -4px; font-size: 12px; line-height: 18px; color: color-mix(in srgb, var(--muted) 60%, var(--ink)); }
-.btn.add-link { flex: 1; min-width: 0; padding: 0 10px; border: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-soft); color: color-mix(in srgb, var(--accent) 50%, var(--ink)); box-shadow: none; white-space: nowrap; }
 .card-menu { position: relative; flex: none; }
 .card-menu summary { list-style: none; cursor: pointer; color: color-mix(in srgb, var(--muted) 50%, var(--ink)); }
 .card-menu[open] summary { background: var(--surface-2); }
@@ -889,10 +888,7 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .card-menu-list button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--danger); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
 .card-menu-list button:hover, .card-menu-list button:focus-visible { background: var(--surface-2); }
 .card-menu-list .i { width: 16px; height: 16px; }
-.btn.add-link { gap: 4px; }
-.btn.add-link .wide-only { margin: 0 -4px; }
 @media (max-width: 720px) { .energy .energy-note:empty { display: none; } }
-@media (max-width: 380px) { .btn.add-link .wide-only { display: none; } }
 
 /* 筆記資料夾：標籤頁加兩張露出的筆記 */
 .folder-card { --tint: hsl(var(--h) var(--pill-s) var(--pill-l)); display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 20px; transition: transform .15s; }

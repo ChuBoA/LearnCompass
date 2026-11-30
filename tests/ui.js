@@ -93,12 +93,12 @@ export const uiTests = [
     for (const v of [105, 310]) { const row = app.$('[data-charge]'); row.querySelector('input').value = v; row.querySelector('button').click(); await wait(150); }
     equal(app.get('lc.subs')[0].charges.map(c => c.twd).sort(), [105, 310]);
   })],
-  ['卡片：沒填的老師平台不顯示、補上連結會停在連結欄位', () => withApp(1000, {}, async app => {
+  ['卡片：沒填的老師平台不顯示、沒有連結時是不能點的「無連結」', () => withApp(1000, { 'lc.courses': [...courses, { ...base, id: 'z', name: '有連結', link: 'https://example.com/' }] }, async app => {
     equal(app.$$('.card').filter(c => c.querySelector('.meta')).map(c => c.dataset.id), ['a']);
-    await app.click('[data-action="add-link"][data-id="a"]');
-    equal([app.$('#editor').open, app.w.document.activeElement.name], [true, 'link']);
-    await app.set(app.w.document.activeElement, 'https://example.com/'); app.$('#editor-form').requestSubmit(); await wait(150);
-    equal(!!app.$('.card[data-id="a"] a[href="https://example.com/"]'), true);
+    const main = app.$('.card[data-id="a"] .card-actions').firstElementChild;
+    equal([main.tagName, main.textContent, !!main.closest('[data-action]')], ['SPAN', '無連結', false]);
+    await app.click('.card[data-id="a"] .card-actions > .disabled'); equal(app.$('#editor').open, false);
+    equal(app.$('.card[data-id="z"] .card-actions').firstElementChild.href, 'https://example.com/');
   })],
   ['卡片：同一排的金額、能量、按鈕對齊', () => withApp(1280, { 'lc.subs': [makeSub([{ start: day(-40) }])] }, async app => {
     const rows = {};

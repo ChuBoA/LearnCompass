@@ -342,13 +342,6 @@ function bindEvents() {
       case 'record-charge': recordCharge(el); break;
       case 'confirm-resume': confirmResume(id); break;
       case 'edit': openEditor(id); break;
-      case 'add-link': {
-        openEditor(id);
-        const input = $('#editor-form').link;
-        input.focus();
-        input.scrollIntoView({ block: 'center' });
-        break;
-      }
       case 'delete': deleteCourse(id); break;
       case 'go': break;
       case 'import': $('#file-import').click(); break;
@@ -794,7 +787,7 @@ function courseCard(c, today, noteCount = 0) {
     ${energyBlock(c, today)}
     <div class="card-actions">
       ${link ? `<a class="btn dark" data-action="go" href="${esc(link)}" target="_blank" rel="noopener">前往課程${icon('arrow')}</a>`
-             : `<button class="btn add-link" type="button" data-action="add-link" data-id="${esc(c.id)}">${icon('plus')}補上<span class="wide-only">課程</span>連結</button>`}
+             : `<span class="btn dark disabled">無連結</span>`}
       <button class="btn soft notes-btn ${noteCount ? 'has' : ''}" type="button" data-action="course-notes" data-id="${esc(c.id)}" aria-label="筆記 ${noteCount} 篇" title="筆記">${icon('note')}${noteCount ? `<b>${noteCount}</b>` : ''}</button>
       <button class="btn soft icon-only" type="button" data-action="edit" data-id="${esc(c.id)}" aria-label="編輯">${icon('edit')}</button>
       <details class="menu card-menu">
