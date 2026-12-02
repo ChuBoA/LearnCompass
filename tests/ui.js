@@ -139,6 +139,18 @@ export const uiTests = [
       app.$('#editor').close(); app.$('#sub-editor').close();
     }
   })],
+  ['次數型服務：卡片顯示完成度與出席率，編輯時數字和卡片一致', () => withApp(1000, { 'lc.courses': [...courses, { ...base, id: 's', name: '一對一教練', kind: 'count', totalCount: 10, sessions: [-9, -2].map((d, i) => ({ at: day(d) + 'T10:00', attended: i === 0 })) }] }, async app => {
+    const card = () => app.$('.card[data-id="s"] .energy'); const read = () => [card().querySelector('output').textContent, card().querySelector('.energy-note').textContent];
+    equal(read(), ['1／10 次', '出席率 50%・出席 1 次，缺席 1 次']);
+    await app.click('[data-action="edit"][data-id="s"]');
+    equal([app.$('.kind-count').hidden, app.$('#energy-hint').textContent.startsWith('完成度 1／10 次・出席率 50%')], [false, true]);
+    app.$('#editor-form').absentCounts.checked = true; app.$('#editor-form').absentCounts.dispatchEvent(new app.w.Event('change', { bubbles: true })); await wait();
+    equal(app.$('#energy-hint').textContent.startsWith('完成度 2／10 次'), true);
+    app.$('#editor-form').requestSubmit(); await wait(150);
+    equal(read(), ['2／10 次', '出席率 50%・出席 1 次，缺席 1 次（已扣次數）']);
+    await app.click('.card[data-id="s"] .card-menu summary'); await app.click('.tabs [data-tab="stats"]');
+    equal(app.$('#view-stats').textContent.includes('錯過的課'), true);
+  })],
   ['課程：打開再儲存，資料不變', () => withApp(1000, { 'lc.subs': [makeSub([{ start: day(-40) }])] }, async app => {
     for (const c of courses) {
       const once = async () => { await app.click(`[data-action="edit"][data-id="${c.id}"]`); app.$('#editor-form').requestSubmit(); await wait(150); const { updatedAt, ...o } = app.get('lc.courses').find(x => x.id === c.id); return o; };

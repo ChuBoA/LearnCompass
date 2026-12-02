@@ -83,10 +83,19 @@ export function attendanceOf(course) {
 export function courseStatus(course, today) {
   // 募資中、還沒上架
   if (course.preorder) return 'preorder';
-  // 無回放課：上完最後一堂就算結束（缺席也一樣，因為沒有回放可補）；沒有觀看期限
-  if (course.noReplay) {
-    if (noReplayEnded(course, today)) return 'done';
-    return course.energy ? 'inProgress' : 'notStarted';
+  const kind = learnKind(course);
+  // 次數型服務：次數用完就算完成；無回放課上完最後一堂也算結束（缺席沒有回放可補）
+  if (kind === 'count') {
+    const p = courseProgress(course, today);
+    if ((p.total && p.used >= p.total) || noReplayEnded(course, today)) return 'done';
+    if (!course.noReplay && daysLeft(course, today) !== null && daysLeft(course, today) < 0) return 'expired';
+    return p.used ? 'inProgress' : 'notStarted';
+  }
+  // 期間型服務：期間結束就算完成
+  if (kind === 'period') {
+    const p = courseProgress(course, today);
+    if (p.end && today > p.end) return 'done';
+    return p.days ? 'inProgress' : 'notStarted';
   }
   const left = daysLeft(course, today);
   if (left !== null && left < 0) return 'expired';
@@ -108,8 +117,37 @@ export function passProgress(course, today) {
   return { start, end: course.accessUntil, total, used, left: Math.max(0, dayDiff(today, course.accessUntil)) };
 }
 
-// 還需要「自己找時間學」的課：募資中、無回放課都不算（不會被催「久未學習」）
-export const isSelfPaced = course => !course.preorder && !course.noReplay;
+// 學習方式：自學課（自己拉能量）、次數型服務（N 次教練、諮詢、上課）、期間型服務（月票、陪跑）
+export const LEARN_KINDS = { self: '自學課', count: '次數型服務', period: '期間型服務' };
+export const learnKind = course => (LEARN_KINDS[course.kind] ? course.kind : course.noReplay ? 'count' : 'self');
+
+// 進度：completion 完成度（服務用掉多少）、learned 學到的比例（學習能量）、missed 缺席又扣掉的比例、rate 出席率（只算已發生的）
+export function courseProgress(course, today) {
+  const kind = learnKind(course);
+  if (kind === 'count') {
+    const a = attendanceOf(course);
+    const total = Math.max(Number(course.totalCount) || 0, a.total);
+    // 缺席扣次數：服務規定要扣，或是沒有回放（那堂的內容補不回來）
+    const lost = course.absentCounts || course.noReplay ? a.absent : 0;
+    const used = Math.min(total, a.attended + lost);
+    const pct = n => (total ? Math.round(n / total * 100) : 0);
+    return { kind, total, used, attended: a.attended, absent: a.absent, lost, completion: pct(used), learned: pct(Math.min(a.attended, total)), missed: pct(lost),
+      rate: a.attended + a.absent ? Math.round(a.attended / (a.attended + a.absent) * 100) : null };
+  }
+  if (kind === 'period') {
+    const start = (course.payType === 'pass' && course.passStart) || course.purchaseDate;
+    const end = course.accessUntil;
+    if (!start || !end || end < start) return { kind, completion: 0, learned: 0, days: 0, total: 0 };
+    const total = dayDiff(start, end) + 1;
+    const days = Math.min(total, Math.max(0, dayDiff(start, today) + 1));
+    const completion = Math.round(days / total * 100);
+    return { kind, start, end, days, total, completion, learned: completion };
+  }
+  return { kind, completion: course.energy || 0, learned: course.energy || 0 };
+}
+
+// 還需要「自己找時間學」的課：只有自學課；募資中、無回放、服務型都不催「久未學習」
+export const isSelfPaced = course => learnKind(course) === 'self' && !course.preorder && !course.noReplay;
 
 export function upcomingSessions(course, today) {
   return (course.sessions || [])
@@ -144,7 +182,9 @@ export function computeAlerts(courses, settings = DEFAULT_SETTINGS, now = new Da
   for (const c of courses) {
     const left = daysLeft(c, today);
     const unfinished = (c.energy || 0) < 100;
-    if (!c.noReplay && left !== null && left >= 0 && left <= 30 && unfinished) expiring.push({ course: c, daysLeft: left });
+    // 期間型服務到期就是用完，不算「快到期還沒看完」；次數型服務到期前還有次數沒用，要提醒
+    const notDone = learnKind(c) === 'count' ? courseProgress(c, today).completion < 100 : unfinished;
+    if (!c.noReplay && learnKind(c) !== 'period' && left !== null && left >= 0 && left <= 30 && notDone) expiring.push({ course: c, daysLeft: left });
     for (const s of upcomingSessions(c, today)) {
       const until = dayDiff(today, s.at.slice(0, 10));
       if (until <= 14) sessions.push({ course: c, session: s, daysUntil: until });
@@ -153,7 +193,7 @@ export function computeAlerts(courses, settings = DEFAULT_SETTINGS, now = new Da
       const until = dayDiff(today, c.launchDate);
       if (until <= 30) launches.push({ course: c, daysUntil: until });
     }
-    if (c.noReplay) {
+    if (learnKind(c) === 'count') {
       for (const s of c.sessions || []) {
         const ago = dayDiff(s.at.slice(0, 10), today);
         if (s.attended === null || s.attended === undefined) {

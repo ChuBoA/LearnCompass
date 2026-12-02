@@ -814,6 +814,8 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 .energy.locked output { color: var(--muted); }
 .card .energy.locked:not([style*="--p:0%"]) output { color: var(--sage); }
 #energy-hint { color: var(--muted); }
+.energy.service output { color: color-mix(in srgb, var(--sage) 55%, var(--ink)); }
+.energy.service .energy-note b { color: var(--ink); }
 .field input[type=range]:disabled { opacity: .55; cursor: not-allowed; }
 .check-field { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); cursor: pointer; }
 .field.check-field input[type=checkbox] { width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; padding: 0; flex: none; accent-color: var(--accent); }
@@ -823,7 +825,10 @@ dialog.viewer::backdrop { background: rgba(18, 14, 12, .6); }
 @media (max-width: 720px) { .sessions.with-att .session-where { flex-wrap: wrap; } .sessions.with-att .session-where input { flex-basis: 100%; order: 3; } }
 
 /* 付費方式：期限方案、訂閱制 */
-.card-top { flex-wrap: wrap; justify-content: flex-start; }
+/* 標籤多的時候可以換行，圖釘固定在右上角，不會自己掉到第二行 */
+.card { position: relative; }
+.card-top { flex-wrap: wrap; justify-content: flex-start; padding-right: 34px; }
+.card-top > .pin-btn { position: absolute; top: 18px; right: 16px; }
 .card-top > .badge { margin-left: auto; }
 .pill.replay { background: color-mix(in srgb, var(--sky) 14%, transparent); color: color-mix(in srgb, var(--sky) 55%, var(--ink)); }
 .badge.sub { background: color-mix(in srgb, var(--sky) 14%, transparent); color: color-mix(in srgb, var(--sky) 55%, var(--ink)); }

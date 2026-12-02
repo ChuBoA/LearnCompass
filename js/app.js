@@ -4,7 +4,8 @@ import {
   DEFAULT_SETTINGS, computeAlerts, courseStatus, daysLeft, upcomingSessions,
   formatSession, taipeiToday, idleDays, dayDiff,
   TRAVEL_MODES, isOnsite, sessionPlace, mapsDirUrl, mapsSearchUrl,
-  attendanceOf, noReplayEnded, isSelfPaced, passProgress, dailyPace, sessionTime
+  isSelfPaced, passProgress, dailyPace, sessionTime,
+  LEARN_KINDS, learnKind, courseProgress
 } from './reminders.js';
 import {
   AUTO_LOCK_CHOICES, lockSettings, needsUnlock, markUnlocked, markLocked, watchVisibility,
@@ -452,6 +453,9 @@ function bindEvents() {
   });
   form.preorder.addEventListener('change', syncCourseKind);
   form.noReplay.addEventListener('change', syncCourseKind);
+  // 學習方式、總次數、缺席規則、日期改了都要重算完成度
+  for (const name of ['kind', 'totalCount', 'absentCounts', 'purchaseDate', 'accessUntil', 'passStart', 'passLen', 'passUnit', 'payType']) form[name].addEventListener('change', syncCourseKind);
+  form.totalCount.addEventListener('input', syncCourseKind);
   $('#sessions').addEventListener('change', e => { if (e.target.matches('.session-att')) syncCourseKind(); });
   form.location.addEventListener('change', () => {
     $$('#sessions .session-place').forEach(i => { i.placeholder = placePlaceholder(); });
@@ -754,7 +758,8 @@ function priceRow(c) {
 // 期限方案進度：第幾天／共幾天（一年期以月顯示）
 function passLine(c, today) {
   const p = passProgress(c, today);
-  if (!p) return '';
+  // 期間型服務的完成度已經顯示天數，不重複
+  if (!p || learnKind(c) === 'period') return '';
   const perDay = c.price > 0 ? `・每天約 ${money(c.price / p.total)}` : '';
   const byMonth = p.total > 62;
   const fmt = n => (byMonth ? `${Math.round(n / 30.44)}` : `${n}`);
@@ -780,13 +785,19 @@ function energyBlock(c, today) {
   if (c.preorder) {
     return `<div class="energy locked" style="--p:0%"><span>學習能量</span><output>—</output><i class="energy-bar"></i><small class="energy-note">上架後才能開始累積</small></div>`;
   }
-  if (c.noReplay) {
-    const a = attendanceOf(c);
-    const ended = noReplayEnded(c, today);
-    const text = !a.total ? '還沒有上課場次'
-      : ended ? (a.absent ? `已結訓・出席 ${a.attended}／${a.total} 堂，缺席 ${a.absent} 堂` : `已結訓・全勤 ${a.total} 堂 🎉`)
-      : `已上 ${a.attended}／${a.total} 堂`;
-    return `<div class="energy locked" style="--p:${c.energy}%"><span>出席率</span><output>${c.energy}%</output><i class="energy-bar"></i><small class="energy-note">${text}</small></div>`;
+  const p = courseProgress(c, today);
+  // 次數型服務：完成度（用掉幾次）和出席率（只算已上過的）分開
+  if (p.kind === 'count') {
+    const done = courseStatus(c, today) === 'done' ? '已結訓・' : '';
+    const rate = p.rate === null ? '出席率 —（還沒上課）'
+      : `${done}出席率 <b>${p.rate}%</b>・出席 ${p.attended} 次${p.absent ? `，缺席 ${p.absent} 次${p.lost ? '（已扣次數）' : ''}` : ''}${p.rate === 100 && done ? ' 🎉' : ''}`;
+    return `<div class="energy locked service" style="--p:${p.completion}%"><span>完成度</span><output>${p.used}／${p.total || '—'} 次</output><i class="energy-bar"></i><small class="energy-note">${rate}</small></div>`;
+  }
+  // 期間型服務：照時間自動走
+  if (p.kind === 'period') {
+    const note = !p.total ? '填到期日（或期限方案）後自動計算'
+      : today < p.start ? `${fmtDate(p.start)} 開始・共 ${p.total} 天` : today > p.end ? `期間已結束・共 ${p.total} 天` : `第 ${p.days}／${p.total} 天・照時間自動計算`;
+    return `<div class="energy locked service" style="--p:${p.completion}%"><span>完成度</span><output>${p.completion}%</output><i class="energy-bar"></i><small class="energy-note">${note}</small></div>`;
   }
   return `<label class="energy" style="--p:${c.energy}%">
       <span>學習能量</span><output>${c.energy}%</output>
@@ -1478,7 +1489,7 @@ async function markLaunched(id) {
   toast(`《${course.name}》已上架，開始學習吧 🎉`);
 }
 
-// 無回放課：記錄某一堂有沒有出席（學習能量會自動更新）
+// 次數型服務：記錄某一堂有沒有出席（完成度、出席率會自動更新）
 async function markAttendance(id, at, attended) {
   const course = state.courses.find(c => c.id === id);
   if (!course) return;
@@ -1579,11 +1590,11 @@ function renderStats() {
   let sleeping = 0;
   for (const c of list) {
     if (c.preorder) continue;
-    if (c.noReplay) {
-      const a = attendanceOf(c);
-      if (!a.total) { sleeping += c.price * (100 - c.energy) / 100; continue; }
-      missed += c.price * a.absent / a.total;
-      sleeping += c.price * c.sessions.filter(s => s.at.slice(0, 10) >= today).length / a.total;
+    const p = courseProgress(c, today);
+    if (p.kind === 'count' && p.total) {
+      // 學到的 + 缺席扣掉的 + 還沒用的 = 100%
+      missed += c.price * p.lost / p.total;
+      sleeping += c.price * (p.total - p.used) / p.total;
     } else {
       sleeping += c.price * (100 - c.energy) / 100;
     }
@@ -1946,19 +1957,25 @@ function syncPayType(recalc = false) {
 function syncCourseKind() {
   const form = $('#editor-form');
   const preorder = !!form.preorder.value;
-  const noReplay = form.noReplay.checked;
+  const kind = form.kind.value;
   $('#launch-field').hidden = !preorder;
-  $('#sessions').classList.toggle('with-att', noReplay);
+  $$('#editor-form .kind-count').forEach(el => { el.hidden = kind !== 'count'; });
+  $('#sessions').classList.toggle('with-att', kind === 'count');
   const hint = $('#energy-hint');
   let locked = '';
   if (preorder) {
     locked = '募資中，上架後才能開始累積';
     form.energy.value = 0;
-  } else if (noReplay) {
-    const atts = $$('#sessions .session-att');
-    const yes = atts.filter(s => s.value === 'yes').length;
-    form.energy.value = atts.length ? Math.round(yes / atts.length * 100) : 0;
-    locked = atts.length ? `自動等於出席率：已出席 ${yes}／${atts.length} 堂` : '新增上課場次並記錄出席後自動計算';
+  } else if (kind !== 'self') {
+    // 用表單上的值算一次，跟存檔後卡片上的數字一樣
+    const draft = normalizeCourse({ name: 'x', kind, totalCount: form.totalCount.value, absentCounts: form.absentCounts.checked, noReplay: form.noReplay.checked,
+      purchaseDate: form.purchaseDate.value, accessUntil: form.accessUntil.value, payType: form.payType.value, passStart: form.passStart.value,
+      sessions: $$('#sessions .session-row').map(r => ({ at: r.querySelector('.session-at').value || '2000-01-01', attended: { yes: true, no: false }[r.querySelector('.session-att').value] ?? null })) });
+    const p = courseProgress(draft, taipeiToday());
+    form.energy.value = p.learned;
+    locked = kind === 'count'
+      ? `完成度 ${p.used}／${p.total} 次・出席率 ${p.rate === null ? '—' : p.rate + '%'}（學習能量 = 出席的比例）`
+      : (p.total ? `照時間自動計算：第 ${p.days}／${p.total} 天` : '填到期日或期限方案後，照時間自動計算');
   }
   form.energy.disabled = !!locked;
   hint.hidden = !locked;
@@ -1995,6 +2012,9 @@ function openEditor(id) {
   }
   form.preorder.value = c.preorder ? '1' : '';
   form.noReplay.checked = !!c.noReplay;
+  form.kind.value = learnKind(c);
+  form.totalCount.value = c.totalCount || '';
+  form.absentCounts.checked = !!c.absentCounts;
   form.payType.value = c.payType || 'once';
   form.passStart.value = c.passStart || '';
   form.passLen.value = c.passLen || '';
@@ -2038,6 +2058,9 @@ async function submitEditor(e) {
     // 從募資中改成已上架：上架日沒填或在未來，就記成今天（「久未學習」從這天開始算）
     preorder, launchDate: old?.preorder && !preorder && (!form.launchDate.value || form.launchDate.value > taipeiToday()) ? taipeiToday() : form.launchDate.value,
     noReplay: form.noReplay.checked,
+    kind: form.kind.value,
+    totalCount: form.kind.value === 'count' ? form.totalCount.value : 0,
+    absentCounts: form.kind.value === 'count' && form.absentCounts.checked,
     payType: form.payType.value,
     passStart: form.payType.value === 'pass' ? form.passStart.value : '',
     passLen: form.payType.value === 'pass' ? form.passLen.value : 0,
@@ -2047,7 +2070,7 @@ async function submitEditor(e) {
   };
   $('#editor').close();
   // 手動調高學習能量算一次學習；無回放課的能量來自出席，不算在今天
-  await saveCourse(old && energy > old.energy && !course.noReplay ? withStudy(course) : course);
+  await saveCourse(old && energy > old.energy && course.kind === 'self' && !course.noReplay ? withStudy(course) : course);
   toast(old ? '已更新' : '已新增課程 🌱');
 }
 

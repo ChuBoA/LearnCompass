@@ -1,5 +1,7 @@
 // CSV 匯入／匯出，欄位與「夢想地圖」試算表相同，另加「上課場次」「最後學習日」。
 
+import { LEARN_KINDS, learnKind, courseProgress, taipeiToday } from './reminders.js';
+
 const COLUMNS = [
   ['name', '課程名稱'],
   ['note', '備註'],
@@ -15,6 +17,9 @@ const COLUMNS = [
   ['preorder', '上架狀態'],
   ['launchDate', '預計上架日'],
   ['noReplay', '無回放'],
+  ['kind', '學習方式'],
+  ['totalCount', '總次數'],
+  ['absentCounts', '缺席扣次數'],
   ['payType', '付費方式'],
   ['passStart', '期限開始日'],
   ['passLen', '期限長度'],
@@ -143,18 +148,25 @@ export function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
-export function normalizeCourse(c) {
+export function normalizeCourse(c, today) {
+  // 常被 list.map(normalizeCourse) 呼叫，第二個參數會是索引，不是日期
+  if (typeof today !== 'string') today = taipeiToday();
   const now = new Date().toISOString();
   const sessions = (c.sessions || []).filter(s => s && s.at).map(normalizeSession);
   const noReplay = truthy(c.noReplay);
   const preorder = truthy(c.preorder);
-  // 無回放課：學習能量 = 出席率；募資中：還沒得學，固定 0
-  let energy = Math.min(100, Math.max(0, Math.round(Number(c.energy) || 0)));
-  if (noReplay && sessions.length) energy = Math.round(sessions.filter(s => s.attended === true).length / sessions.length * 100);
-  if (preorder) energy = 0;
+  // 學習方式：舊的「無回放」課轉成次數型服務，總次數 = 原本的場次數
+  const kindText = String(c.kind || '').trim();
+  const kind = LEARN_KINDS[kindText] ? kindText : (Object.entries(LEARN_KINDS).find(([, v]) => v === kindText)?.[0] || learnKind({ noReplay }));
+  const totalCount = kind === 'count' ? Math.min(999, Math.max(Math.round(Number(c.totalCount) || 0), c.totalCount ? 0 : sessions.length)) : 0;
+  const absentCounts = kind === 'count' && truthy(c.absentCounts);
   // 期限方案沒填到期日時，依開始日與期限自動算
   let accessUntil = normalizeDate(c.accessUntil);
   if (!accessUntil && cleanPayType(c.payType) === 'pass') accessUntil = passEndDate(normalizeDate(c.passStart) || normalizeDate(c.purchaseDate), c.passLen, c.passUnit);
+  // 學習能量：自學課自己拉；服務型由出席或時間自動算（= 學到的比例）；募資中固定 0
+  let energy = Math.min(100, Math.max(0, Math.round(Number(c.energy) || 0)));
+  if (kind !== 'self') energy = courseProgress({ kind, totalCount, absentCounts, noReplay, sessions, accessUntil, purchaseDate: normalizeDate(c.purchaseDate), payType: cleanPayType(c.payType), passStart: normalizeDate(c.passStart) }, today).learned;
+  if (preorder) energy = 0;
   return {
     id: c.id || newId(),
     name: String(c.name || '').trim(),
@@ -171,6 +183,9 @@ export function normalizeCourse(c) {
     preorder,
     launchDate: normalizeDate(c.launchDate),
     noReplay,
+    kind,
+    totalCount,
+    absentCounts,
     payType: cleanPayType(c.payType),
     // 期限方案：從 passStart 起 passLen 個 passUnit（到期日寫在 accessUntil）
     passStart: normalizeDate(c.passStart),
@@ -224,6 +239,9 @@ export function csvToCourses(text) {
       preorder: get('preorder'),
       launchDate: get('launchDate'),
       noReplay: get('noReplay'),
+      kind: get('kind'),
+      totalCount: get('totalCount'),
+      absentCounts: get('absentCounts'),
       payType: get('payType'),
       passStart: get('passStart'),
       ...parsePassLen(get('passLen')),
@@ -231,7 +249,7 @@ export function csvToCourses(text) {
       lastStudiedAt: get('lastStudiedAt') || null
     });
     // CSV 沒有的欄位不放進結果，合併時才會保留原本的設定
-    for (const key of ['preorder', 'launchDate', 'noReplay', 'payType', 'passStart']) if (index[key] < 0) delete course[key];
+    for (const key of ['preorder', 'launchDate', 'noReplay', 'payType', 'passStart', 'kind', 'totalCount', 'absentCounts']) if (index[key] < 0) delete course[key];
     if (index.passLen < 0) { delete course.passLen; delete course.passUnit; }
     return course;
   }).filter(c => c.name);
@@ -249,6 +267,9 @@ export function coursesToCsv(courses) {
       if (key === 'purchaseDate' || key === 'accessUntil' || key === 'launchDate') return quote((c[key] || '').replace(/-/g, '/'));
       if (key === 'preorder') return c.preorder ? '募資中' : '';
       if (key === 'noReplay') return c.noReplay ? '是' : '';
+      if (key === 'kind') return LEARN_KINDS[c.kind] || LEARN_KINDS.self;
+      if (key === 'totalCount') return c.kind === 'count' ? c.totalCount : '';
+      if (key === 'absentCounts') return c.kind === 'count' && c.absentCounts ? '是' : '';
       if (key === 'payType') return PAY_TYPES[c.payType] || PAY_TYPES.once;
       if (key === 'passStart') return quote(c.payType === 'pass' ? (c.passStart || '').replace(/-/g, '/') : '');
       if (key === 'passLen') return quote(c.payType === 'pass' && c.passLen ? `${c.passLen} ${PASS_UNITS[c.passUnit] || '天'}` : '');
@@ -279,6 +300,9 @@ export function mergeImport(existing, incoming) {
       preorder: 'preorder' in c ? c.preorder : old.preorder,
       launchDate: 'launchDate' in c ? c.launchDate : old.launchDate,
       noReplay: 'noReplay' in c ? c.noReplay : old.noReplay,
+      kind: 'kind' in c ? c.kind : old.kind,
+      totalCount: 'totalCount' in c ? c.totalCount : old.totalCount,
+      absentCounts: 'absentCounts' in c ? c.absentCounts : old.absentCounts,
       // CSV 不含訂閱連結：原本是訂閱制的課維持連結；期限方案欄位沒有就保留原本的
       payType: old.payType === 'sub' ? 'sub' : ('payType' in c ? c.payType : old.payType),
       subId: old.subId,

@@ -125,6 +125,37 @@ export const tests = [
     equal([shouldSend(undefined, TODAY, now), s('2026-11-29', 'done', 600), s(TODAY, 'done', 600), s(TODAY, 'sending', 5), s(TODAY, 'sending', 30)], [true, true, false, false, true]);
     equal([tooEarly('schedule', new Date('2026-11-29T17:00:00Z')), tooEarly('schedule', new Date('2026-11-29T23:00:00Z')), tooEarly('workflow_dispatch', new Date('2026-11-29T17:00:00Z')), tooEarly('schedule', new Date('2026-11-30T09:00:00Z'))], [true, false, false, false]);
   }],
+  ['次數型服務：完成度與出席率分開，不會互相矛盾', () => {
+    const s = (att, more = {}) => C.normalizeCourse({ name: 'x', kind: 'count', totalCount: 4, price: 4000, ...more,
+      sessions: att.map((a, i) => ({ at: `2026-11-${String(10 + i).padStart(2, '0')}T19:00`, attended: a })) }, TODAY);
+    const pick = c => { const p = R.courseProgress(c, TODAY); return [p.used, p.total, p.completion, p.rate, c.energy, R.courseStatus(c, TODAY)]; };
+    equal(pick(s([true])), [1, 4, 25, 100, 25, 'inProgress']);
+    equal(pick(s([true, false])), [1, 4, 25, 50, 25, 'inProgress']);
+    equal(pick(s([true, false], { absentCounts: true })), [2, 4, 50, 50, 25, 'inProgress']);
+    equal(pick(s([true, true, true, true])), [4, 4, 100, 100, 100, 'done']);
+    equal(pick(s([null])), [0, 4, 0, null, 0, 'notStarted']);
+    equal(pick(s([])), [0, 4, 0, null, 0, 'notStarted']);
+    equal(pick(s([true, true, true, true, true, true])), [6, 6, 100, 100, 100, 'done']);
+  }],
+  ['舊的無回放課：自動轉成次數型，數字和以前一致', () => {
+    const c = C.normalizeCourse({ name: 'x', noReplay: true, sessions: [{ at: '2026-11-01T19:00', attended: true }, { at: '2026-11-08T19:00', attended: false }, { at: '2026-12-20T19:00' }, { at: '2026-12-27T19:00' }] }, TODAY);
+    const p = R.courseProgress(c, TODAY);
+    equal([c.kind, c.totalCount, c.energy, p.used, p.rate, p.missed, R.isSelfPaced(c)], ['count', 4, 25, 2, 50, 25, false]);
+    equal(C.normalizeCourse(JSON.parse(JSON.stringify(c)), TODAY).totalCount, 4);
+  }],
+  ['期間型服務：照時間走，結束算完成，不提醒到期', () => {
+    const c = d => C.normalizeCourse({ name: 'x', kind: 'period', purchaseDate: '2026-11-21', accessUntil: '2026-12-10', energy: 90 }, d);
+    equal([c('2026-11-20').energy, c(TODAY).energy, c('2026-12-10').energy, R.courseStatus(c('2026-12-11'), '2026-12-11')], [0, 50, 100, 'done']);
+    equal(R.computeAlerts([c(TODAY)], R.DEFAULT_SETTINGS, at(TODAY)).expiring.length, 0);
+    equal(C.normalizeCourse({ name: 'x', kind: 'period' }, TODAY).energy, 0);
+  }],
+  ['學習方式：CSV 來回不變、舊 CSV 不覆蓋', () => {
+    const c = C.normalizeCourse({ name: 'S', purchaseDate: '2026-11-01', kind: 'count', totalCount: 10, absentCounts: true, sessions: [{ at: '2026-11-02T10:00', attended: true }] }, TODAY);
+    const b = C.csvToCourses(C.coursesToCsv([c]))[0];
+    for (const k of ['kind', 'totalCount', 'absentCounts']) equal(b[k], c[k], k);
+    const m = C.mergeImport([c], C.csvToCourses('課程名稱,購買日期\nS,2026/11/01')).courses[0];
+    for (const k of ['kind', 'totalCount', 'absentCounts', 'energy', 'sessions']) equal(m[k], c[k], k);
+  }],
   ['實體課推播：含時段與地點', () => {
     const c = C.normalizeCourse({ name: 'x', location: '台北', sessions: [{ at: '2026-12-01T19:00', endTime: '21:00', mode: 'onsite' }] });
     equal(R.computePushMessages([c], { ...R.DEFAULT_SETTINGS, staleDigestWeekday: 0 }, at(TODAY)).map(m => m.body), ['《x》19:00–21:00\n📍 台北，記得預留交通時間']);
